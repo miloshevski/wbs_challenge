@@ -31,4 +31,4 @@ For the graph, first resolve each Macedonian product to all its active ingredien
 
 The source [terms](https://ddinter2.scbdd.com/terms/) state CC BY-NC-SA 4.0. Keep attribution and source provenance and follow the NonCommercial and ShareAlike conditions for derivatives. This source is appropriate to evaluate for the academic prototype, not a verified complete clinical decision system. Missing interaction records must never become “safe to combine” labels.
 
-The previously uploaded `wbs-data-v1.zip` predates this DDI acquisition and does not contain these files. Create a new versioned data bundle if sharing this expanded snapshot.
+The v2 shared data bundle includes this DDI acquisition and its mappings. See the [README sharing instructions](../README.md#sharing-data-with-teammates) for all download links and the multipart import command. The older v1 bundle predates this acquisition.

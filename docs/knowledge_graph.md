@@ -112,4 +112,4 @@ The JSON output contains the product/ingredient mapping coverage, source-reporte
 
 Keep the original registry snapshot, DDInter source files, ClinicalTrials JSONs and manifests to audit every link. DDInter's downloaded association data is CC BY-NC-SA 4.0; ClinicalTrials source terms and source-document rights remain separate. The registry CSV's exact upstream license remains unverified, as described in the integration report. No combined blanket dataset license is asserted.
 
-All new data and graph exports are ignored by Git. `wbs-data-v1.zip` predates the DDI, study and graph additions. Prepare a new versioned bundle when sharing this expanded snapshot; the existing import utility restores the new files under the same project layout.
+All new data and graph exports are ignored by Git. The v2 shared data bundle includes the DDI mappings, full studies and this graph. See the [README sharing instructions](../README.md#sharing-data-with-teammates) for the manifest and two parts. The multipart importer restores the complete project data layout. The older v1 bundle predates these additions.

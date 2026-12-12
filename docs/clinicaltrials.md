@@ -48,4 +48,4 @@ The search is a reproducible **search-defined snapshot**, not a systematic-revie
 
 The earlier cranberry example, `NCT00200759`, has no posted results and should not be included in this acquisition. ClinicalTrials.gov's [terms](https://clinicaltrials.gov/about-site/terms-conditions) apply; keep NCT IDs, source links and retrieval dates. No new blanket license is assigned to the registry data or linked third-party documents.
 
-Existing `wbs-data-v1.zip` predates this acquisition. A new versioned bundle is needed to share the expanded local data with teammates.
+The v2 shared data bundle includes all 2,478 full study records, source manifests and evidence indexes. See the [README sharing instructions](../README.md#sharing-data-with-teammates) for all download links and the multipart import command. The older v1 bundle predates this acquisition.

@@ -123,23 +123,43 @@ See [the methodology](docs/methodology.md) for matching and frequency rules. The
 
 Keep the code in Git and distribute a versioned ZIP through Drive. The ZIP contains all local `data/` and `reports/` files, including raw inputs, generated outputs, SQLite, previews and caches, plus a SHA-256 manifest. It does not contain the virtual environment or code.
 
-Current snapshot: [wbs-data-v1.zip on Google Drive](https://drive.google.com/file/d/1N9u0HdTyHX6RLlLQLLmkzNIt57TO_UPZ/view). Access must be granted to each teammate by the file owner. Archive size: 72,209,897 bytes. SHA-256: `ccdf9761d7d72a29f49b2d1231c01b128fdfe42b8c80fdc3cc3ab3237be60d20`.
+Current snapshot: **v2**, including the original data, DDI inputs/mappings, 2,478 full study records, graph exports, SQLite databases, previews and reports. It contains 2,703 files and restores the complete local `data/` and `reports/` layout. The 151,803,126-byte archive is split because the connected Drive uploader limits each file to 100 MiB.
 
-After cloning the repo and downloading `wbs-data-v1.zip`, run from the clone's root:
+Download **all three files into the same folder**, preserving their names:
+
+| File | Size | Download |
+| --- | ---: | --- |
+| `wbs-data-v2.parts.json` | 518 bytes | [Manifest](https://drive.google.com/file/d/1YrIFd25Q-u5Wawln_fZ0cmhpTUw-RtlQ/view) |
+| `wbs-data-v2.zip.part001` | 83,886,080 bytes | [Part 1](https://drive.google.com/file/d/1oIHaDqRZQeWmgrwa2fdUn4qoju_R2AHe/view) |
+| `wbs-data-v2.zip.part002` | 67,917,046 bytes | [Part 2](https://drive.google.com/file/d/1fnIsYhKhSvRvoAeuUBh1RpEXCgFIy1xm/view) |
+
+Access is restricted: the connected Sorsix account owns the files and `milosevskialeksandar18@gmail.com` has reader access. The owner must grant access to teammates. No public link sharing is enabled. Drive-side SHA-256 checksums were verified against the local files after upload.
+
+Clone/pull the latest repository code, including multipart importer commit `bd5eaa8` or later. From the clone's root, run:
 
 ```bash
-python scripts/data_bundle.py import /path/to/Downloads/wbs-data-v1.zip
+python scripts/data_bundle.py import ~/Downloads/wbs-data-v2.parts.json
 ```
 
-On Windows, use `py` if that is your Python launcher. The import uses only the standard library, restores the directory layout, verifies every file's size and checksum before installation, and refuses to overwrite differing local files. Install the project dependencies afterward to run the analysis scripts. Identical existing files can be reused.
+The command does not download files: it checks each downloaded part, automatically reassembles the ZIP, verifies the complete archive and each contained file, and restores the project folders. Do not unzip the individual parts. No v1 bundle is needed. The archive SHA-256 is `c7ccba66452e4f05cbdd22d3879894ea41f63659d6bd4dbdfeadef367b68dbfb`.
+
+On Windows, use `py` if that is your Python launcher, with a quoted path such as `py scripts/data_bundle.py import "C:\Users\YourName\Downloads\wbs-data-v2.parts.json"`. The import uses only the standard library and refuses to overwrite differing local files. Identical existing files can be reused. Install the project dependencies afterward to run the analysis scripts.
+
+Check the imported data after dependency installation:
+
+```bash
+make test
+make validate-graph
+```
 
 To prepare a new snapshot after changing the data:
 
 ```bash
-make data-bundle DATA_BUNDLE=dist/wbs-data-v2.zip
+make data-bundle DATA_BUNDLE=dist/wbs-data-v3.zip
+make split-bundle DATA_BUNDLE=dist/wbs-data-v3.zip
 ```
 
-Upload the new ZIP and update the shared link/version in the repository. The adjacent `.sha256` file records the archive checksum; the per-file manifest is included inside the archive. The import manifest detects accidental corruption; it is not a cryptographic signature proving who created a bundle.
+Upload the parts and `.parts.json` manifest and update the shared links/version in the repository. The full ZIP remains available locally, and can also be imported directly. The adjacent `.sha256` file records the archive checksum; a per-file manifest is included inside the ZIP. These manifests detect accidental corruption; they are not cryptographic signatures proving who created a bundle.
 
 Commit code, tests, documentation, dependency files and `config/ingredient_aliases.json`. Datasets, previews, SQLite, caches, reports and `.venv/` are excluded by `.gitignore`. A fresh clone requires the source files above before running the pipeline.
 

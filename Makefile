@@ -1,6 +1,6 @@
 PYTHON ?= .venv/bin/python
 
-.PHONY: help pipeline build validate report test preview check-sources data-bundle import-data clinicaltrials graph validate-graph
+.PHONY: help pipeline build validate report test preview check-sources data-bundle split-bundle import-data clinicaltrials graph validate-graph
 
 help:
 	@echo "make pipeline       Build, validate, and report"
@@ -8,6 +8,7 @@ help:
 	@echo "make preview        Create editor-sized CSV parts and a preview"
 	@echo "make check-sources  Check official source URLs (network required)"
 	@echo "make data-bundle    Package data and reports for Drive"
+	@echo "make split-bundle   Split the ZIP into upload-sized parts and a manifest"
 	@echo "make import-data BUNDLE=/path/to/data.zip"
 	@echo "make clinicaltrials Download/resume full interaction-study JSONs with posted results"
 	@echo "make graph          Map registry drugs, link study candidates and export the knowledge graph"
@@ -35,9 +36,12 @@ preview:
 check-sources:
 	$(PYTHON) scripts/check_sources.py
 
-DATA_BUNDLE ?= dist/wbs-data-v1.zip
+DATA_BUNDLE ?= dist/wbs-data-v2.zip
 data-bundle:
 	$(PYTHON) scripts/data_bundle.py pack "$(DATA_BUNDLE)"
+
+split-bundle:
+	$(PYTHON) scripts/data_bundle.py split "$(DATA_BUNDLE)"
 
 import-data:
 	@test -n "$(BUNDLE)" || (echo 'Provide BUNDLE=/path/to/data.zip'; exit 1)
