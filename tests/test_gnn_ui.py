@@ -175,7 +175,7 @@ class GNNUIBackendTests(unittest.TestCase):
             self.assertEqual(len(projection['spaces']), 1)
             self.assertEqual(projection['spaces'][0]['dimensions'], 64)
             self.assertEqual(len(projection['spaces'][0]['points']), 2)
-        for path, content_type in [('/', 'text/html'), ('/app.js', 'text/javascript'), ('/ui-utils.mjs', 'text/javascript'), ('/style.css', 'text/css')]:
+        for path, content_type in [('/', 'text/html'), ('/app.js', 'text/javascript'), ('/ui-utils.mjs', 'text/javascript'), ('/embedding-viewer.mjs', 'text/javascript'), ('/embedding-math.mjs', 'text/javascript'), ('/style.css', 'text/css')]:
             with urlopen(base + path) as response:
                 self.assertTrue(response.headers['Content-Type'].startswith(content_type))
                 self.assertTrue(response.read())

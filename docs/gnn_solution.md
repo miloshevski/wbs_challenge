@@ -225,3 +225,41 @@ focus; **Selected medicines** returns to the original product context. Changing
 a medicine clears previous assessment panels and graph navigation history.
 The displayed graph remains a training graph, separate from source-evidence
 lookup; it contains no protected benchmark labels.
+
+## Learned ingredient vectors in 3D
+
+The **Ingredient embeddings in 3D** panel displays the actual 64-dimensional
+outputs of the trained GraphSAGE encoder, projected to three PCA axes. This is
+separate from the training-edge neighborhood diagram. The projection uses only
+model vectors; source labels and protected test labels are not inputs.
+
+The backend centers the encoder vectors, computes an SVD, fixes each principal
+axis sign deterministically and reports explained variance for all three axes
+and their sum. Degenerate dimensions are padded with zero, not invented jitter.
+For an ensemble, each encoder has its own selectable projection: independently
+trained coordinate systems are not averaged. Projection data is computed once
+when the app starts and is served at `GET /api/embeddings`.
+
+Drag the canvas to rotate the 3D camera, Shift-drag to pan, and scroll or use the
+buttons to zoom. Arrow keys rotate and 0 resets the view. Cyrillic/Latin search
+highlights matching ingredients, and the native ingredient selector provides a
+keyboard alternative to clicking points. The two medicine selectors highlight
+all mapped ingredients with orange/cyan outlines (purple when shared).
+Unresolved ingredient identities have no model vector and are counted as absent
+from the plot. Colors indicate the first ATC group, not predicted severity.
+
+Selecting a point displays its ID, ATC codes, training degree and PCA coordinates,
+plus its five nearest ingredients using Euclidean distance in the **original
+64D encoder space**. Optional lines join those neighbors in the projection;
+they are similarity links, not source interaction edges. Clicking a neighbor
+inspects that ingredient. Projection distances can distort the original geometry,
+and proximity does not establish an interaction or its severity.
+
+The renderer implements a perspective camera with real 3D rotations and depth
+ordering on a local canvas, with no external scripts or network dependencies.
+Geometry, depth picking and projection calculations are covered by:
+
+```bash
+.venv/bin/python -m unittest tests.test_gnn_embeddings -v
+node --test tests/test_embedding_math.mjs tests/test_gnn_ui_utils.mjs
+```

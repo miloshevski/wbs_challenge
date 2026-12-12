@@ -1,4 +1,6 @@
 import {medicineSearchIndex, matchesSearch, zoomViewport} from './ui-utils.mjs';
+import {EmbeddingViewer} from './embedding-viewer.mjs';
+const embeddingViewer = new EmbeddingViewer();
 const $ = id => document.getElementById(id);
 const names = {none_documented: 'None documented', minor: 'Minor', moderate: 'Moderate', major: 'Major'};
 let graphRevision = 0, graphHeight = 520;
@@ -15,6 +17,7 @@ function resetResult(resetGraph = true) {
 }
 function refresh() {
   const left = byId.get(chosen.a), right = byId.get(chosen.b);
+  embeddingViewer.updateSelection([left, right]);
   const unavailable = [left, right].filter(m => m && !m.supported);
   $('predict').disabled = pending || !left || !right;
   $('swap').disabled = pending || !left || !right;
