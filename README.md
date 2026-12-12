@@ -68,10 +68,13 @@ make pipeline   # Build datasets, validate them and generate a report
 make test       # Run the rule tests
 make preview    # Create a 1,000-row preview and 10,000-row CSV parts
 make serve      # Web explorer for the medication graph at http://127.0.0.1:8765/
+make onsides    # Download OnSIDES label side effects (CC BY 4.0)
+make risk       # Side-effect-based interaction-risk baseline (research signal only)
 ```
 
 The web explorer needs the knowledge graph (`make graph` or the v2 data bundle).
-See [docs/web_explorer.md](docs/web_explorer.md).
+See [docs/web_explorer.md](docs/web_explorer.md). The risk baseline is described in
+[docs/interaction_risk.md](docs/interaction_risk.md).
 
 Without `make`, the equivalent commands are:
 
