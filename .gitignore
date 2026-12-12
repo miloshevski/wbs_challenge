@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 .DS_Store
+/.claude/
 
 # Local datasets, generated outputs, and cached source downloads
 /data/
