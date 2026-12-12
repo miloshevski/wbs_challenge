@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Medication KG Explorer</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo" aria-hidden="true">⬡</span>
+    <div>
+      <h1>Medication KG Explorer</h1>
+      <p class="sub">North Macedonia registry · DDInter 2.0 downloads · ClinicalTrials.gov snapshot</p>
+    </div>
+  </div>
+  <p class="disclaimer" role="note">
+    <strong>Research prototype — not clinical advice.</strong>
+    Missing mappings or missing interaction records are <em>unknown</em>, never “safe”.
+    Study links are candidates pending review.
+  </p>
+</header>
+
+<main class="layout">
+  <section class="panel inputs" aria-labelledby="check-title">
+    <h2 id="check-title">Interaction check</h2>
+
+    <div class="field">
+      <label for="current-search">Current medications</label>
+      <div class="combo" data-role="current">
+        <input id="current-search" type="search" autocomplete="off" placeholder="Search name, ingredient, ATC, MKROW…"
+               role="combobox" aria-expanded="false" aria-controls="current-list" aria-autocomplete="list">
+        <ul id="current-list" class="suggestions" role="listbox" hidden></ul>
+      </div>
+      <ul class="chips" id="current-chips" aria-label="Selected current medications"></ul>
+    </div>
+
+    <div class="field">
+      <label for="proposed-search">Proposed new medication</label>
+      <div class="combo" data-role="proposed">
+        <input id="proposed-search" type="search" autocomplete="off" placeholder="Search name, ingredient, ATC, MKROW…"
+               role="combobox" aria-expanded="false" aria-controls="proposed-list" aria-autocomplete="list">
+        <ul id="proposed-list" class="suggestions" role="listbox" hidden></ul>
+      </div>
+      <ul class="chips" id="proposed-chips" aria-label="Selected proposed medication"></ul>
+    </div>
+
+    <div class="actions">
+      <button id="check-btn" class="btn primary" type="button" disabled>Check interactions</button>
+      <button id="clear-btn" class="btn" type="button">Clear</button>
+      <button id="example-btn" class="btn ghost" type="button" title="Load the AKTIFEN + ASPIRIN example rows">Example</button>
+    </div>
+    <p class="hint" id="check-hint">Select at least one current medication and one proposed medication.</p>
+
+    <div id="results" aria-live="polite"></div>
+  </section>
+
+  <section class="panel graph-panel" aria-labelledby="graph-title">
+    <div class="graph-head">
+      <h2 id="graph-title">Knowledge graph</h2>
+      <div class="toolbar" role="toolbar" aria-label="Graph controls">
+        <button class="icon-btn" id="zoom-in" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+        <button class="icon-btn" id="zoom-out" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+        <button class="icon-btn" id="zoom-fit" type="button" title="Fit to view" aria-label="Fit to view">⤢</button>
+        <button class="btn small" id="expand-btn" type="button" disabled title="Load neighbours of the selected node">Expand selected</button>
+        <button class="btn small" id="collapse-btn" type="button" disabled title="Remove nodes added by expanding the selected node">Collapse</button>
+        <button class="btn small ghost" id="reset-graph" type="button" title="Return to the check subgraph">Reset</button>
+      </div>
+    </div>
+    <details class="filters" open>
+      <summary>Filters &amp; legend</summary>
+      <div class="filter-grid">
+        <fieldset>
+          <legend>Node types</legend>
+          <div id="type-filters" class="checks"></div>
+        </fieldset>
+        <fieldset>
+          <legend>Source severity (interaction nodes)</legend>
+          <div id="severity-filters" class="checks"></div>
+        </fieldset>
+        <fieldset>
+          <legend>Expansion</legend>
+          <label class="check"><input type="checkbox" id="skip-mentions"> Skip lexical study mentions</label>
+          <label class="check"><input type="checkbox" id="include-sources"> Include data-source hubs</label>
+          <label class="check">Per relation limit
+            <select id="expand-limit"><option>10</option><option selected>25</option><option>60</option><option>150</option></select>
+          </label>
+        </fieldset>
+      </div>
+      <p class="legend-edges">
+        <span class="edge-sample solid"></span> structural / source-reported
+        <span class="edge-sample dashed"></span> candidate study evidence (pending review)
+        <span class="edge-sample dotted"></span> lexical study mention
+      </p>
+    </details>
+    <div class="graph-wrap">
+      <svg id="graph" role="img" aria-label="Interactive knowledge graph. Drag to pan, scroll to zoom, click a node for details, double-click to expand."></svg>
+      <div class="graph-empty" id="graph-empty">
+        <p>Run a check, or pick a medication, to load its neighbourhood.</p>
+        <p class="hint">Only the relevant neighbourhood is loaded. Scroll to zoom · drag background to pan · click for details · double-click to expand.</p>
+      </div>
+      <div class="graph-status" id="graph-status" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <aside class="panel details" aria-labelledby="details-title">
+    <h2 id="details-title">Details</h2>
+    <div id="details"><p class="muted">Select a node in the graph or an item in the results.</p></div>
+  </aside>
+</main>
+
+<footer class="foot">
+  <span id="dataset-info">Loading dataset summary…</span>
+  <span>Sources: <a href="https://ddinter2.scbdd.com/download/" target="_blank" rel="noopener">DDInter 2.0</a> (CC BY-NC-SA 4.0) ·
+    <a href="https://clinicaltrials.gov/" target="_blank" rel="noopener">ClinicalTrials.gov</a> ·
+    <a href="https://lekovi.zdravstvo.gov.mk/drugsregister/overview" target="_blank" rel="noopener">MK registry</a></span>
+</footer>
+
+<script src="graph.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
