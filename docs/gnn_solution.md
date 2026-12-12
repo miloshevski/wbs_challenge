@@ -105,5 +105,7 @@ docker run --rm --network none --cpus 2 --memory 8g \
 
 Image building requires network access for packages; training and prediction
 run offline. The container definition is supplied separately from the existing
-pipeline. The base pipeline does not acquire a mandatory PyTorch dependency;
+pipeline. The Docker build context excludes local data, reports, model weights and virtual
+environments. The image definition has not been built in this workspace because
+the local Docker daemon is inaccessible. The base pipeline does not acquire a mandatory PyTorch dependency;
 GNN tests skip when its optional dependencies are absent.
