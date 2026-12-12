@@ -129,9 +129,30 @@ scores. Scores are not calibrated probabilities of harm. The app rejects pairs
 that map to the same ingredient because the model was trained on distinct-drug
 pairs. Changing a selection clears the old prediction.
 
+Search covers all 5,836 registry products when `registry_all.csv` is present.
+The dataset builder exports this UI catalog automatically; rerun the builder to
+add it to an older snapshot. Alternatively pass `--registry` pointing to an
+existing full `ddi_product_mapping.csv`. The public model mapping still contains
+only the 3,550 eligible products. Unsupported products remain searchable and
+selectable for inspection, with reasons shown and prediction disabled. For
+example, TYLOL HOT is a multi-ingredient product with an unknown route in the
+snapshot. This UI change does not add combination-product support to the frozen
+model or reinterpret route mappings.
+
+The **Ingredient neighborhood** panel updates with either selection. Rectangles
+represent registry products; circles represent model ingredient nodes. Unsupported
+products have a separate dashed ingredient-description node, not an invented
+model mapping. Solid edges connect selected ingredients to graded training
+neighbors from the checkpoint graph; a dashed edge between supported selected
+ingredients marks the pair being queried, not a source-confirmed interaction.
+At most ten neighbors are displayed, prioritizing shared neighbors, with the
+shown/total count displayed. Click or keyboard-activate a node for details; use
+the zoom buttons and Reset view to inspect the drawing. This is training graph
+context, not a causal explanation of the prediction. No hidden labels are read.
+
 The server loads `reports/gnn/model.pt` once and performs actual CPU inference
-with the frozen ensemble. It requires only the generated `drugs.csv`,
-`brand_to_drug.csv` and checkpoint; it does not read hidden test labels or the
+with the frozen ensemble. It requires the generated `drugs.csv`,
+`brand_to_drug.csv` and checkpoint, plus optional `registry_all.csv` for full search; it does not read hidden test labels or the
 original knowledge-graph database. It serves local assets without CDNs and
 binds only to localhost. Use `--data /path/to/snapshot --model /path/to/model.pt`
 for different artifact locations, or `make gnn-ui GNN_PORT=8767` for another port.

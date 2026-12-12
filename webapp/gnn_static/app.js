@@ -7,18 +7,22 @@ const descriptions = {
   moderate: 'The model predicts that the reference source would report a moderate interaction.',
   major: 'The model predicts that the reference source would report a major interaction.'
 };
+let graphRevision = 0, graphZoom = 1;
 let medicines = [], byId = new Map(), chosen = {a: '', b: ''}, pending = false, revision = 0;
 function resetResult() {
   revision++;
   $('result').hidden = true;
   $('request-error').hidden = true;
+  updateGraph();
 }
 function refresh() {
   const left = byId.get(chosen.a), right = byId.get(chosen.b);
-  const same = left && right && left.drug_id === right.drug_id;
-  $('predict').disabled = pending || !left || !right || same;
+  const unavailable = [left, right].filter(m => m && !m.supported);
+  const same = left && right && left.supported && right.supported && left.drug_id === right.drug_id;
+  $('predict').disabled = pending || !left || !right || same || unavailable.length > 0;
   $('swap').disabled = pending || !left || !right;
   $('selection-note').textContent = same ? 'These products contain the same active ingredient. Choose a different ingredient.' : 'Select two medicines with different active ingredients.';
+  if (unavailable.length) $('selection-note').textContent = unavailable.map(m => `${m.name}: ${m.unavailable_reason}`).join(' ');
   for (const side of ['a', 'b']) {
     const item = byId.get(chosen[side]), detail = $(`detail-${side}`);
     detail.replaceChildren();
@@ -28,19 +32,20 @@ function refresh() {
     const small = document.createElement('small');
     small.textContent = `${item.cyrillic || item.name} · ${item.atc_codes.replaceAll('|', ', ') || 'ATC unavailable'} · ${item.brand_id}`;
     detail.append(strong, small);
+    if (!item.supported) { const reason = document.createElement('p'); reason.className = 'unsupported-note'; reason.textContent = `Prediction unavailable. ${item.unavailable_reason}`; detail.append(reason); }
   }
 }
 function renderOptions(side) {
   const query = $(`search-${side}`).value.trim().toLocaleLowerCase();
   const matches = medicines.filter(m => `${m.name} ${m.cyrillic} ${m.ingredient} ${m.atc_codes} ${m.brand_id}`.toLocaleLowerCase().includes(query));
-  const visible = matches.slice(0, 100);
+  const visible = matches;
   const selected = byId.get(chosen[side]);
   if (selected && !visible.includes(selected)) visible.unshift(selected);
   const select = $(`medicine-${side}`);
   select.replaceChildren(new Option(matches.length ? '— Select a medicine —' : 'No medicines match your search', ''));
-  for (const item of visible) select.add(new Option(`${item.name} · ${item.ingredient} · ${item.brand_id}`, item.brand_id));
+  for (const item of visible) select.add(new Option(`${item.name}${item.supported ? '' : ' [not supported]'} · ${item.strength || item.ingredient} · ${item.brand_id}`, item.brand_id));
   select.value = chosen[side];
-  $(`count-${side}`).textContent = matches.length > 100 ? `First 100 of ${matches.length}` : `${matches.length} found`;
+  $(`count-${side}`).textContent = `${matches.length} found`;
 }
 async function load() {
   $('load-error').hidden = true;
@@ -53,7 +58,7 @@ async function load() {
     byId = new Map(medicines.map(m => [m.brand_id, m]));
     $('model-status').textContent = `${data.model.ensemble_size}-model ensemble · Ready`;
     $('model-id').textContent = `Model ${data.model.id} · Offline inference`;
-    $('catalog-count').textContent = `${medicines.length.toLocaleString()} eligible registry products`;
+    $('catalog-count').textContent = `${medicines.length.toLocaleString()} ${data.full_registry ? 'registry' : 'eligible'} products · ${data.supported_count.toLocaleString()} supported`;
     for (const side of ['a', 'b']) {
       $(`search-${side}`).disabled = false;
       $(`medicine-${side}`).disabled = false;
@@ -124,3 +129,67 @@ $('pair-form').addEventListener('submit', async event => {
   }
 });
 load();
+
+function svgElement(tag, attrs = {}) {
+  const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, value);
+  return element;
+}
+function setZoom(value) {
+  graphZoom = Math.max(.6, Math.min(2, value));
+  const width = 1000 / graphZoom, height = 520 / graphZoom;
+  $('network').setAttribute('viewBox', `${500 - width / 2} ${260 - height / 2} ${width} ${height}`);
+}
+function drawGraph(data) {
+  const svg = $('network'); svg.replaceChildren(); setZoom(1);
+  const positions = new Map();
+  const products = data.nodes.filter(n => n.kind === 'product');
+  const focus = data.nodes.filter(n => n.kind !== 'product' && n.selected);
+  const neighbors = data.nodes.filter(n => !n.selected);
+  products.forEach((n, i) => positions.set(n.id, {x: products.length === 1 ? 500 : 260 + i * 480, y: 70}));
+  focus.forEach((n, i) => positions.set(n.id, {x: focus.length === 1 ? 500 : 260 + i * 480, y: 210}));
+  neighbors.forEach((n, i) => positions.set(n.id, {x: 95 + (i % 5) * 200, y: 350 + Math.floor(i / 5) * 110}));
+  for (const edge of data.edges) {
+    const from = positions.get(edge.source), to = positions.get(edge.target);
+    const line = svgElement('line', {x1: from.x, y1: from.y, x2: to.x, y2: to.y, class: `edge ${edge.kind}`});
+    const title = svgElement('title');
+    title.textContent = {mapping: 'Registry product to ingredient', training: 'Graded training edge', query: 'Selected pair to predict (not an observed edge)'}[edge.kind];
+    line.append(title); svg.append(line);
+  }
+  for (const node of data.nodes) {
+    const pos = positions.get(node.id);
+    const group = svgElement('g', {transform: `translate(${pos.x},${pos.y})`, class: `graph-node ${node.kind}${node.selected ? ' selected' : ''}`, tabindex: '0', role: 'button', 'aria-label': `${node.label}: ${node.detail}`});
+    const shape = node.kind === 'product' ? svgElement('rect', {x: -85, y: -23, width: 170, height: 46, rx: 10}) : svgElement('circle', {r: node.selected ? 27 : 18});
+    const title = svgElement('title'); title.textContent = `${node.label} · ${node.detail}`;
+    const text = svgElement('text', {y: node.kind === 'product' ? 5 : 46, 'text-anchor': 'middle'});
+    text.textContent = node.label.length > 24 ? node.label.slice(0, 22) + '…' : node.label;
+    group.append(shape, title, text);
+    const inspect = () => { $('graph-detail').textContent = `${node.label} · ${node.id} · ${node.detail || 'Registry product'}`; };
+    group.addEventListener('click', inspect);
+    group.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') {event.preventDefault(); inspect();} });
+    svg.append(group);
+  }
+  $('graph-status').textContent = `Showing ${data.shown_neighbors} of ${data.total_neighbors} training neighbors. Shared neighbors appear first.`;
+  $('graph-detail').textContent = 'Click a node to inspect it. ' + data.note;
+}
+async function updateGraph() {
+  const current = ++graphRevision;
+  if (!chosen.a && !chosen.b) {
+    $('network').replaceChildren();
+    $('graph-status').textContent = 'Select a medicine to explore its ingredient and training neighbors.';
+    $('graph-detail').textContent = 'The graph uses the frozen model’s training edges, with at most ten neighboring ingredients.';
+    return;
+  }
+  $('graph-status').textContent = 'Loading training graph…';
+  try {
+    const response = await fetch('/api/graph', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({medicine_a: chosen.a, medicine_b: chosen.b})});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Could not load graph');
+    if (current === graphRevision) drawGraph(data);
+  } catch (error) {
+    if (current === graphRevision) { $('network').replaceChildren(); $('graph-status').textContent = error.message; }
+  }
+}
+$('zoom-in').addEventListener('click', () => setZoom(graphZoom * 1.2));
+$('zoom-out').addEventListener('click', () => setZoom(graphZoom / 1.2));
+$('zoom-reset').addEventListener('click', () => setZoom(1));

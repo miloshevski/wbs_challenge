@@ -24,6 +24,13 @@
     </form>
     <p id="request-error" class="error" role="alert" hidden></p>
     <section id="result" class="result" aria-labelledby="result-heading" aria-live="polite" hidden><div class="result-summary"><p class="eyebrow">MODEL PREDICTION</p><h2 id="result-heading"></h2><p id="result-pair"></p><p id="result-description"></p><span class="result-tag">Research estimate</span></div><div class="scores"><h3>Class scores</h3><p>Relative model scores across the four classes.</p><div id="score-bars"></div><small>These scores are not calibrated probabilities of harm.</small></div></section>
+    <section class="graph-panel" aria-labelledby="graph-heading">
+      <div class="graph-header"><div><p class="eyebrow">THE MODEL’S TRAINING GRAPH</p><h2 id="graph-heading">Ingredient neighborhood</h2></div><div class="graph-controls"><button type="button" id="zoom-out" aria-label="Zoom out">−</button><button type="button" id="zoom-reset">Reset view</button><button type="button" id="zoom-in" aria-label="Zoom in">+</button></div></div>
+      <p id="graph-status" role="status">Select a medicine to explore its ingredient and training neighbors.</p>
+      <svg id="network" viewBox="0 0 1000 520" role="group" aria-label="Selected medicine ingredients and graded training neighbors"></svg>
+      <div class="graph-legend"><span>▣ Registry product</span><span>● Model ingredient</span><span>○ Unsupported product ingredients</span><span>— Graded training edge</span><span>┄ Selected pair to predict</span></div>
+      <p id="graph-detail" aria-live="polite">The graph uses the frozen model’s training edges, with at most ten neighboring ingredients.</p>
+    </section>
     <aside class="research-note"><span aria-hidden="true">ⓘ</span><div><strong>For research and exploration.</strong><p>This is a model prediction, not a source-confirmed interaction or clinical advice. “None documented” means no record in the reference source; it does not mean a combination is safe. Do not use these results for prescribing or other patient decisions.</p></div></aside>
     <footer><span>North Macedonia medicines register · DDInter severity classes</span><span id="model-id">Local, offline inference</span></footer>
   </main>
