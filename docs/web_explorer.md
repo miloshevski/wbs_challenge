@@ -19,6 +19,24 @@ second; `--skip-checksums` disables this) and opens
 `data/intermediate/medication_kg.sqlite` read-only for every request. The UI
 uses no external scripts, fonts or CDNs. It binds to localhost by default.
 
+## Frontend (React + Vite)
+
+The UI source is in `webapp/frontend/` (React 19, Vite). The production build is
+written to `webapp/static/` and committed, so `make serve` works without Node.js.
+Rebuild after changing the frontend:
+
+```bash
+cd webapp/frontend
+npm ci
+npm run build      # writes ../static/ (index.html + hashed assets)
+npm run dev        # http://localhost:5173/, proxies /api to a running `make serve`
+```
+
+Layout: `src/App.jsx` holds selection/check state and URL-hash sync;
+`src/components/` contains the check panel, results, graph panel and details
+panel; `src/graph/KGGraph.js` is the dependency-free SVG force-graph engine that
+`GraphPanel` drives imperatively; `src/styles.css` is the shared stylesheet.
+
 A check can be bookmarked or shared as a URL hash, for example
 `http://127.0.0.1:8765/#proposed=MKROW000172&current=MKROW000517`.
 
