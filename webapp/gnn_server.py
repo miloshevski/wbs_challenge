@@ -25,7 +25,7 @@ INTERPRETATION = ('Research model estimate, not a source-confirmed interaction o
 
 
 class Predictor:
-    def __init__(self, data, model_path):
+    def __init__(self, data, model_path, registry=None):
         data, model_path = Path(data), Path(model_path)
         torch.set_num_threads(2)
         checkpoint = torch.load(model_path, map_location='cpu', weights_only=True)
@@ -47,6 +47,29 @@ class Predictor:
                 brand_id=row['brand_id'], name=row.get('brand_latin') or row['brand_id'],
                 cyrillic=row.get('brand_cyrillic', ''), drug_id=row['drug_id'],
                 ingredient=drug['drug_name'], atc_codes=drug['atc_codes'])
+        registry = Path(registry) if registry else data / 'registry_all.csv'
+        self.full_registry = registry.is_file()
+        if self.full_registry:
+            for row in read_csv(registry):
+                brand_id = row['product_id']
+                if brand_id in self.medicines:
+                    self.medicines[brand_id].update(strength=row.get('strength', ''), form=row.get('pharmacy_form', ''))
+                    continue
+                reasons = []
+                if int(row.get('component_count') or 0) != 1:
+                    reasons.append('Combination or complex product: the frozen model supports single ingredients only.')
+                if row.get('route_context') != 'systemic':
+                    reasons.append(f"Registry route is {row.get('route_context') or 'unknown'}; model eligibility requires a systemic route.")
+                if not reasons:
+                    reasons.append('No eligible ingredient node in the frozen model for this product.')
+                self.medicines[brand_id] = dict(brand_id=brand_id, name=row['latin_name'].strip(),
+                    cyrillic=row.get('cyrillic_name', ''), drug_id=None,
+                    ingredient=row.get('generic_name_multiple', '').strip(), atc_codes=row.get('code', ''),
+                    strength=row.get('strength', ''), form=row.get('pharmacy_form', ''),
+                    unavailable_reason=' '.join(reasons))
+        for item in self.medicines.values():
+            item['supported'] = item['drug_id'] in self.index
+        self.drugs = drugs
         self.models = []
         for entry in checkpoint['models']:
             if entry['kind'] == 'gnn':
@@ -60,12 +83,57 @@ class Predictor:
     def catalog(self):
         return dict(medicines=sorted(self.medicines.values(), key=lambda r: (r['name'].casefold(), r['brand_id'])),
                     model=dict(name='GraphSAGE', ensemble_size=len(self.models), id=self.model_id),
+                    full_registry=self.full_registry, supported_count=sum(m['supported'] for m in self.medicines.values()),
                     interpretation=INTERPRETATION)
+
+    def neighborhood(self, a, b):
+        selected = []
+        for value in (a, b):
+            if value in (None, ''):
+                continue
+            if not isinstance(value, str) or value not in self.medicines:
+                raise ValueError('Unknown medicine ID')
+            if value not in selected:
+                selected.append(value)
+        nodes, edges, focus = {}, [], []
+        for brand_id in selected:
+            m = self.medicines[brand_id]
+            product = 'brand:' + brand_id
+            nodes[product] = dict(id=product, label=m['name'], kind='product', detail=m.get('strength', ''), selected=True)
+            ingredient = m['drug_id'] if m['supported'] else 'unsupported:' + brand_id
+            nodes[ingredient] = dict(id=ingredient, label=m['ingredient'],
+                kind='drug' if m['supported'] else 'unsupported', selected=True,
+                detail=m.get('unavailable_reason', 'Ingredient node used by GraphSAGE'))
+            edges.append(dict(source=product, target=ingredient, kind='mapping'))
+            if m['supported'] and ingredient not in focus:
+                focus.append(ingredient)
+        neighbors = {}
+        ids = list(self.index)
+        for drug in focus:
+            for i in torch.nonzero(self.graph[self.index[drug]] > 0).flatten().tolist():
+                neighbor = ids[i]
+                if neighbor not in focus:
+                    neighbors[neighbor] = neighbors.get(neighbor, 0) + 1
+        shown = sorted(neighbors, key=lambda d: (-neighbors[d], d))[:10]
+        for drug in shown:
+            nodes[drug] = dict(id=drug, label=self.drugs[drug]['drug_name'], kind='drug', selected=False,
+                               detail='Neighbor connected by a graded training pair')
+        for drug in focus:
+            for neighbor in shown:
+                if self.graph[self.index[drug], self.index[neighbor]] > 0:
+                    edges.append(dict(source=drug, target=neighbor, kind='training'))
+        if len(focus) == 2:
+            edges.append(dict(source=focus[0], target=focus[1], kind='query'))
+        return dict(nodes=list(nodes.values()), edges=edges, total_neighbors=len(neighbors),
+                    shown_neighbors=len(shown), note='Training graph context, not an explanation or proof of the prediction. Edges do not include hidden test labels.')
 
     def predict(self, a, b):
         if not isinstance(a, str) or not isinstance(b, str) or a not in self.medicines or b not in self.medicines:
             raise ValueError('Select two medicines from the available list')
         left, right = self.medicines[a], self.medicines[b]
+        if not left['supported'] or not right['supported']:
+            unavailable = [m for m in (left, right) if not m['supported']]
+            raise ValueError('Prediction unavailable: ' + ' '.join(m['name'] + ': ' + m['unavailable_reason'] for m in unavailable))
         if left['drug_id'] == right['drug_id']:
             raise ValueError('Select medicines with different active ingredients; this model does not support self-pairs')
         pairs = torch.tensor([[self.index[left['drug_id']], self.index[right['drug_id']]]], dtype=torch.long)
@@ -106,7 +174,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_payload(200, (STATIC / name).read_bytes(), content_type)
 
     def do_POST(self):
-        if urlsplit(self.path).path != '/api/predict':
+        endpoint = urlsplit(self.path).path
+        if endpoint not in ('/api/predict', '/api/graph'):
             return self.send_payload(404, {'error': 'Not found'})
         try:
             length = int(self.headers.get('Content-Length', '0'))
@@ -115,7 +184,8 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length))
             if not isinstance(payload, dict):
                 raise ValueError('Request must be a JSON object')
-            result = self.predictor.predict(payload.get('medicine_a'), payload.get('medicine_b'))
+            operation = self.predictor.predict if endpoint == '/api/predict' else self.predictor.neighborhood
+            result = operation(payload.get('medicine_a'), payload.get('medicine_b'))
         except (ValueError, UnicodeError) as error:
             return self.send_payload(400, {'error': str(error)})
         except Exception:
@@ -134,9 +204,10 @@ def main():
     parser.add_argument('--data', type=Path, default=ROOT / 'data/gnn_challenge')
     parser.add_argument('--model', type=Path, default=ROOT / 'reports/gnn/model.pt')
     parser.add_argument('--port', type=int, default=8766)
+    parser.add_argument('--registry', type=Path, help='Optional full registry mapping CSV')
     args = parser.parse_args()
     try:
-        predictor = Predictor(args.data, args.model)
+        predictor = Predictor(args.data, args.model, args.registry)
     except (OSError, ValueError, KeyError, RuntimeError) as error:
         parser.exit(1, f'Cannot load the GNN: {error}\nBuild the challenge snapshot and run scripts/gnn_severity.py train first.\n')
     with create_server(predictor, port=args.port) as server:

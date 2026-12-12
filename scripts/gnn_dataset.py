@@ -57,6 +57,9 @@ def build(source, output, seed=2026):
     products, ingredients, interactions = map(read_csv, paths)
     eligible = {r['product_id']: r for r in products if r['mapping_coverage'] == 'Complete'
                 and r['route_context'] == 'systemic' and r['component_count'] == '1'}
+    write_csv(output / 'registry_all.csv', products,
+              ['product_id', 'latin_name', 'cyrillic_name', 'generic_name_multiple', 'code',
+               'strength', 'pharmacy_form', 'component_count', 'route_context', 'mapping_coverage'])
     brands, drugs, atcs = [], {}, defaultdict(set)
     names = {r[k + '_id']: r[k + '_name'] for r in interactions for k in ('drug_a', 'drug_b')}
     for r in ingredients:
