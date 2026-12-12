@@ -8,6 +8,7 @@ __pycache__/
 /data/
 /reports/
 /dist/
+scripts/train/debug/
 *.csv
 *.tsv
 *.gz
