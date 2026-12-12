@@ -17,6 +17,7 @@ import torch
 from scripts.gnn_dataset import CLASSES, read_csv
 from scripts.gnn_severity import SeverityModel
 from webapp.gnn_evidence import SourceEvidence
+from webapp.gnn_embeddings import project_embeddings
 
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = Path(__file__).resolve().parent / 'gnn_static'
@@ -92,15 +93,34 @@ class Predictor:
                 item.pop('unavailable_reason', None)
         self.drugs = drugs
         self.models = []
+        self.encoder_seeds = []
         for entry in checkpoint['models']:
             if entry['kind'] == 'gnn':
                 model = SeverityModel(self.features.shape[1], 'gnn')
                 model.load_state_dict(entry['state'])
                 self.models.append(model.eval())
+                self.encoder_seeds.append(entry.get('seed', len(self.models)))
         if not self.models:
             raise ValueError('Checkpoint contains no GraphSAGE models')
         self.model_id = hashlib.sha256(model_path.read_bytes()).hexdigest()[:12]
         self.evidence = SourceEvidence(data)
+        self.embedding_spaces = []
+        ids = list(self.index)
+        for model, seed in zip(self.models, self.encoder_seeds):
+            with torch.inference_mode():
+                vectors = model.encode(self.features, self.graph).numpy()
+            projection = project_embeddings(vectors)
+            points = []
+            for i, drug_id in enumerate(ids):
+                drug = drugs[drug_id]
+                points.append(dict(id=drug_id, name=drug['drug_name'], atc_codes=drug['atc_codes'],
+                    group=drug['atc_codes'][:1] or 'Unclassified', position=projection['coordinates'][i],
+                    degree=int((self.graph[i] > 0).sum()),
+                    neighbors=[dict(id=ids[j], name=drugs[ids[j]]['drug_name'], distance=distance)
+                               for j, distance in projection['nearest'][i]]))
+            self.embedding_spaces.append(dict(seed=seed, points=points, method='PCA',
+                dimensions=projection['dimensions'], explained_variance_ratio=projection['explained_variance_ratio'],
+                retained_variance=projection['retained_variance']))
 
     def catalog(self):
         return dict(medicines=sorted(self.medicines.values(), key=lambda r: (r['name'].casefold(), r['brand_id'])),
@@ -238,9 +258,15 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == '/api/medicines':
             return self.send_payload(200, self.predictor.catalog())
+        if path == '/api/embeddings':
+            return self.send_payload(200, dict(model_id=self.predictor.model_id,
+                spaces=self.predictor.embedding_spaces,
+                note='Each space belongs to one trained encoder. Independently trained embeddings are not averaged. PCA projection distances are approximate; proximity is not interaction severity.'))
         files = {'/': ('index.html', 'text/html; charset=utf-8'),
                  '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
                  '/ui-utils.mjs': ('ui-utils.mjs', 'text/javascript; charset=utf-8'),
+                 '/embedding-viewer.mjs': ('embedding-viewer.mjs', 'text/javascript; charset=utf-8'),
+                 '/embedding-math.mjs': ('embedding-math.mjs', 'text/javascript; charset=utf-8'),
                  '/style.css': ('style.css', 'text/css; charset=utf-8')}
         if path not in files or not (STATIC / files[path][0]).is_file():
             return self.send_payload(404, {'error': 'Not found'})

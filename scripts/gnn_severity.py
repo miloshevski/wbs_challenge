@@ -81,7 +81,8 @@ class SeverityModel(nn.Module):
         else:
             self.decoder = nn.Linear(2 * input_dim, 4)
 
-    def forward(self, x, adjacency, pairs):
+    def encode(self, x, adjacency):
+        """Return the actual node representations consumed by the decoder."""
         if self.kind == 'gnn':
             x = F.dropout(F.relu(self.sage1(torch.cat((x, adjacency @ x), dim=1))),
                           self.dropout, self.training)
@@ -90,6 +91,10 @@ class SeverityModel(nn.Module):
             # ATC baseline gets no graph-derived degree feature.
             x = x.clone()
             x[:, -1] = 0
+        return x
+
+    def forward(self, x, adjacency, pairs):
+        x = self.encode(x, adjacency)
         a, b = x[pairs[:, 0]], x[pairs[:, 1]]
         return self.decoder(torch.cat((a * b, torch.abs(a - b)), dim=1))
 

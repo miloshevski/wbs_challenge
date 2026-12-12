@@ -170,6 +170,11 @@ class GNNUIBackendTests(unittest.TestCase):
         base = f'http://127.0.0.1:{server.server_port}'
         with urlopen(base + '/api/medicines') as response:
             self.assertEqual(len(json.load(response)['medicines']), 3)
+        with urlopen(base + '/api/embeddings') as response:
+            projection = json.load(response)
+            self.assertEqual(len(projection['spaces']), 1)
+            self.assertEqual(projection['spaces'][0]['dimensions'], 64)
+            self.assertEqual(len(projection['spaces'][0]['points']), 2)
         for path, content_type in [('/', 'text/html'), ('/app.js', 'text/javascript'), ('/ui-utils.mjs', 'text/javascript'), ('/style.css', 'text/css')]:
             with urlopen(base + path) as response:
                 self.assertTrue(response.headers['Content-Type'].startswith(content_type))

@@ -38,6 +38,16 @@ class GNNTests(unittest.TestCase):
             torch.testing.assert_close(pred[0], pred[1])
             self.assertTrue(torch.isfinite(pred).all())
 
+    def test_encoder_returns_vectors_used_by_the_decoder(self):
+        torch.manual_seed(7)
+        model = SeverityModel(8).eval()
+        x, graph, pairs = torch.randn(4, 8), torch.eye(4), torch.tensor([[0, 1], [2, 3]])
+        embeddings = model.encode(x, graph)
+        self.assertEqual(embeddings.shape, (4, 64))
+        a, b = embeddings[pairs[:, 0]], embeddings[pairs[:, 1]]
+        direct = model.decoder(torch.cat((a * b, torch.abs(a-b)), dim=1))
+        torch.testing.assert_close(model(x, graph, pairs), direct)
+
     def test_known_macro_f1_and_invalid_pairs(self):
         result = score([0, 1, 2, 3], [0, 0, 0, 0])
         self.assertAlmostEqual(result['macro_f1'], .1)
