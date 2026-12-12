@@ -49,6 +49,13 @@ def build(source, benchmark, output):
     for line in (benchmark / 'test_input.jsonl').read_text().splitlines():
         row = json.loads(line)
         held_out.add(tuple(sorted((brand_ids[row['drug_a']], brand_ids[row['drug_b']]))))
+    # UI evidence is a separate artifact, never a feature or training input.
+    evidence = [r for r in observations if r['drug_a_id'] in ids and r['drug_b_id'] in ids
+                and tuple(sorted((r['drug_a_id'], r['drug_b_id']))) not in held_out]
+    write_csv(output / 'source_evidence.csv', evidence,
+              ['drug_a_id', 'drug_b_id', 'severity', 'source_files', 'source_record_count', 'severity_conflict'])
+    write_csv(output / 'protected_pairs.csv', [dict(drug_a_id=a, drug_b_id=b) for a, b in sorted(held_out)],
+              ['drug_a_id', 'drug_b_id'])
     known, neighbors, by_file = set(), defaultdict(set), defaultdict(lambda: defaultdict(set))
     train = []
     for row in observations:

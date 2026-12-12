@@ -16,6 +16,7 @@ import torch
 
 from scripts.gnn_dataset import CLASSES, read_csv
 from scripts.gnn_severity import SeverityModel
+from webapp.gnn_evidence import SourceEvidence
 
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = Path(__file__).resolve().parent / 'gnn_static'
@@ -99,6 +100,7 @@ class Predictor:
         if not self.models:
             raise ValueError('Checkpoint contains no GraphSAGE models')
         self.model_id = hashlib.sha256(model_path.read_bytes()).hexdigest()[:12]
+        self.evidence = SourceEvidence(data)
 
     def catalog(self):
         return dict(medicines=sorted(self.medicines.values(), key=lambda r: (r['name'].casefold(), r['brand_id'])),
@@ -106,7 +108,11 @@ class Predictor:
                     full_registry=self.full_registry, supported_count=sum(m['supported'] for m in self.medicines.values()),
                     interpretation=INTERPRETATION)
 
-    def neighborhood(self, a, b):
+    def neighborhood(self, a, b, focus_id=None, limit=10):
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit not in (10, 25, 50):
+            raise ValueError('Neighbor limit must be 10, 25 or 50')
+        if focus_id is not None and (not isinstance(focus_id, str) or focus_id not in self.index):
+            raise ValueError('Unknown focus ingredient')
         selected = []
         for value in (a, b):
             if value in (None, ''):
@@ -128,6 +134,10 @@ class Predictor:
                 edges.append(dict(source=product, target=ingredient, kind='mapping'))
                 if component['supported'] and ingredient not in focus:
                     focus.append(ingredient)
+        if focus_id and focus_id not in focus:
+            focus.append(focus_id)
+            nodes[focus_id] = dict(id=focus_id, label=self.drugs[focus_id]['drug_name'], kind='drug',
+                                  selected=True, detail='Exploring training neighbors of this ingredient')
         neighbors = {}
         ids = list(self.index)
         for drug in focus:
@@ -135,7 +145,7 @@ class Predictor:
                 neighbor = ids[i]
                 if neighbor not in focus:
                     neighbors[neighbor] = neighbors.get(neighbor, 0) + 1
-        shown = sorted(neighbors, key=lambda d: (-neighbors[d], d))[:10]
+        shown = sorted(neighbors, key=lambda d: (-neighbors[d], d))[:limit]
         for drug in shown:
             nodes[drug] = dict(id=drug, label=self.drugs[drug]['drug_name'], kind='drug', selected=False,
                                detail='Neighbor connected by a graded training pair')
@@ -152,17 +162,19 @@ class Predictor:
         for a, b in sorted(query_pairs):
             edges.append(dict(source=a, target=b, kind='query'))
         return dict(nodes=list(nodes.values()), edges=edges, total_neighbors=len(neighbors),
-                    shown_neighbors=len(shown), note='Training graph context, not an explanation or proof of the prediction. Edges do not include hidden test labels.')
+                    shown_neighbors=len(shown), focus_id=focus_id, limit=limit,
+                    note='Training graph context, not an explanation or proof of the prediction. Edges do not include hidden test labels.')
 
     def predict(self, a, b):
         if not isinstance(a, str) or not isinstance(b, str) or a not in self.medicines or b not in self.medicines:
             raise ValueError('Select two medicines from the available list')
         left, right = self.medicines[a], self.medicines[b]
-        cross_pairs, missing, shared = [], [], []
+        cross_pairs, missing, shared, source_evidence = [], [], [], []
         for lc in left['components']:
             for rc in right['components']:
                 item = dict(ingredient_a=lc['ingredient'], ingredient_b=rc['ingredient'],
                             drug_a_id=lc['drug_id'], drug_b_id=rc['drug_id'])
+                source_evidence.append(dict(**item, evidence=self.evidence.lookup(lc['drug_id'], rc['drug_id'])))
                 if not lc['supported'] or not rc['supported']:
                     missing.append(dict(**item, reason='Unresolved or unavailable ingredient mapping'))
                 elif lc['drug_id'] == rc['drug_id']:
@@ -196,6 +208,12 @@ class Predictor:
                     highest_assessed_severity=worst['severity'] if worst else None,
                     scores=worst['scores'] if worst else {}, ingredient_pairs=results,
                     unassessed_pairs=missing, shared_ingredients=shared, warnings=warnings,
+                    source_evidence=source_evidence,
+                    coverage=dict(total_pairs=len(left['components']) * len(right['components']),
+                                  predicted_pairs=len(results), unmapped_pairs=len(missing),
+                                  shared_pairs=len(shared),
+                                  source_statuses={s: sum(p['evidence']['status'] == s for p in source_evidence)
+                                                   for s in sorted({p['evidence']['status'] for p in source_evidence})}),
                     assessed_pairs=len(results), total_pairs=len(left['components']) * len(right['components']),
                     aggregation='Highest predicted severity across distinct cross-product ingredient pairs. Scores refer only to the pair driving that maximum.',
                     medicines=[left, right], model_id=self.model_id, interpretation=INTERPRETATION)
@@ -222,6 +240,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_payload(200, self.predictor.catalog())
         files = {'/': ('index.html', 'text/html; charset=utf-8'),
                  '/app.js': ('app.js', 'text/javascript; charset=utf-8'),
+                 '/ui-utils.mjs': ('ui-utils.mjs', 'text/javascript; charset=utf-8'),
                  '/style.css': ('style.css', 'text/css; charset=utf-8')}
         if path not in files or not (STATIC / files[path][0]).is_file():
             return self.send_payload(404, {'error': 'Not found'})
@@ -239,8 +258,11 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(self.rfile.read(length))
             if not isinstance(payload, dict):
                 raise ValueError('Request must be a JSON object')
-            operation = self.predictor.predict if endpoint == '/api/predict' else self.predictor.neighborhood
-            result = operation(payload.get('medicine_a'), payload.get('medicine_b'))
+            if endpoint == '/api/predict':
+                result = self.predictor.predict(payload.get('medicine_a'), payload.get('medicine_b'))
+            else:
+                result = self.predictor.neighborhood(payload.get('medicine_a'), payload.get('medicine_b'),
+                                                     payload.get('focus_id'), payload.get('limit', 10))
         except (ValueError, UnicodeError) as error:
             return self.send_payload(400, {'error': str(error)})
         except Exception:

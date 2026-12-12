@@ -15,6 +15,7 @@ if torch is not None:
     from scripts.gnn_dataset import CLASSES, write_csv
     from scripts.gnn_severity import SeverityModel
     from webapp.gnn_server import Predictor, create_server
+    from webapp.gnn_evidence import SourceEvidence
 
 
 @unittest.skipIf(torch is None, 'Install requirements-gnn.txt to run GNN UI tests')
@@ -139,6 +140,26 @@ class GNNUIBackendTests(unittest.TestCase):
         self.assertEqual(self.predictor.neighborhood('', '')['nodes'], [])
         with self.assertRaisesRegex(ValueError, 'Unknown'):
             self.predictor.neighborhood('missing', '')
+
+    def test_source_lookup_cannot_change_model_predictions(self):
+        before = self.predictor.predict('A', 'B')
+        root = Path(self.temp.name)
+        write_csv(root / 'source_evidence.csv', [dict(drug_a_id='a', drug_b_id='b', severity='Unknown')],
+                  ['drug_a_id', 'drug_b_id', 'severity'])
+        self.predictor.evidence = SourceEvidence(root)
+        after = self.predictor.predict('A', 'B')
+        self.assertEqual(before['scores'], after['scores'])
+        self.assertEqual(before['severity'], after['severity'])
+        self.assertEqual(after['source_evidence'][0]['evidence']['status'], 'ungraded')
+        self.assertEqual(after['coverage']['source_statuses'], {'ungraded': 1})
+
+    def test_graph_focus_and_neighbor_limit_validation(self):
+        self.assertEqual(self.predictor.neighborhood('A', '', focus_id='b', limit=25)['focus_id'], 'b')
+        for value in (-1, 11, '50', True):
+            with self.assertRaises(ValueError):
+                self.predictor.neighborhood('A', '', limit=value)
+        with self.assertRaisesRegex(ValueError, 'Unknown focus'):
+            self.predictor.neighborhood('A', '', focus_id='unknown')
 
     def test_http_validation_and_api(self):
         server = create_server(self.predictor, port=0)
