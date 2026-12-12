@@ -17,6 +17,7 @@ scripts/
   split_csv.py                 # Create small CSV parts and a preview
   check_sources.py             # Optional cached online source audit
   data_bundle.py               # Package/import checksum-verified shared data
+webapp/                        # Local web explorer: stdlib backend + static UI
 tests/
   test_integration.py
 data/                          # Local only; ignored by Git
@@ -66,7 +67,11 @@ If your browser adds a suffix such as `(1)`, rename the file to its canonical na
 make pipeline   # Build datasets, validate them and generate a report
 make test       # Run the rule tests
 make preview    # Create a 1,000-row preview and 10,000-row CSV parts
+make serve      # Web explorer for the medication graph at http://127.0.0.1:8765/
 ```
+
+The web explorer needs the knowledge graph (`make graph` or the v2 data bundle).
+See [docs/web_explorer.md](docs/web_explorer.md).
 
 Without `make`, the equivalent commands are:
 
