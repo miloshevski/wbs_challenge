@@ -177,13 +177,14 @@ def run(root=ROOT, version='v1', config=CONFIG):
     test_a = torch.tensor([index[d] for d in tests.drug_a_id])
     test_b = torch.tensor([index[d] for d in tests.drug_b_id])
 
-    runs, probabilities = [], []
+    runs, probabilities, states = [], [], []
     for seed in config['seeds']:
         model, val_score, epoch = train_one(seed, x_base, pairs, labels, train_mask, val_mask, len(drug_ids), config)
         model.eval()
         with torch.no_grad():
             probs = torch.softmax(model(inference_x, inference_adjacency, test_a, test_b), dim=1).numpy()
         probabilities.append(probs)
+        states.append({k: v.detach().clone() for k, v in model.state_dict().items()})
         runs.append({'seed': seed, 'validation_macro_f1': round(val_score, 4), 'best_epoch': epoch})
         print(f'seed {seed}: validation macro-F1 {val_score:.4f} at epoch {epoch}', flush=True)
     predicted = np.mean(probabilities, axis=0).argmax(axis=1)
@@ -194,6 +195,10 @@ def run(root=ROOT, version='v1', config=CONFIG):
     with submission.open('w', encoding='utf-8') as handle:
         for pair_id, cls in zip(tests.pair_id, predicted):
             handle.write(json.dumps({'pair_id': pair_id, 'severity': CLASSES[cls]}) + '\n')
+    # Reusable artifact for interactive prediction (webapp). The inference graph is rebuilt from train.csv.
+    torch.save({'config': config, 'drug_ids': drug_ids, 'vocabulary': vocabulary, 'state_dicts': states,
+                'input_dim': int(x_base.shape[1] + 1), 'classes': list(CLASSES), 'release': version,
+                'torch_version': str(torch.__version__)}, out / 'gnn_model.pt')
     report = {'config': config, 'feature_vocabulary_size': len(vocabulary), 'nodes': len(drug_ids),
               'message_edges_at_inference': int(all_graded.sum()), 'validation_runs': runs,
               'validation_macro_f1_mean': round(float(np.mean([r['validation_macro_f1'] for r in runs])), 4),
@@ -213,4 +218,6 @@ def run(root=ROOT, version='v1', config=CONFIG):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--version', default='v1')
-    run(version=parser.parse_args().version)
+    parser.add_argument('--root', default=str(ROOT), help='Project root that holds data/ and reports/')
+    args = parser.parse_args()
+    run(root=Path(args.root), version=args.version)

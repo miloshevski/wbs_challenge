@@ -103,6 +103,47 @@ All endpoints are read-only JSON.
 | `GET /api/study/NCT…` | Study summary, mentions and candidate pair links |
 | `GET /api/node/GRAPH_ID` | Raw graph node attributes and degree by relation |
 | `GET /api/neighborhood/GRAPH_ID?limit=&severities=&edge_types=&node_types=&include_sources=` | Capped one-hop neighbourhood |
+| `GET /api/gnn/status` | Whether the severity model is loaded, coverage and held-out metrics |
+| `GET /api/gnn/brands?q=TEXT&limit=20` | Search brands in the challenge release only |
+| `GET /api/gnn/predict?a=MKROW…&b=MKROW…` | Predicted severity class, class probabilities, pair status and context |
 
 `make test` includes backend tests using a synthetic database and graph
-(`tests/test_webapp.py`).
+(`tests/test_webapp.py`), and a tiny synthetic release and model
+(`tests/test_gnn_webapp.py`, skipped when PyTorch is not installed).
+
+## Severity model page (`/gnn.html`)
+
+A second page, linked from the header, lets you pick two medicines and see
+the challenge GraphSAGE reference's prediction (`docs/challenge_spec.md`).
+
+- **Requirements:** PyTorch from `requirements-gnn.txt` and a trained model
+  (`make challenge-gnn`, which writes
+  `data/challenge/v1/reference/gnn_model.pt`). Without them the page explains
+  why predictions are unavailable, and the explorer works as before.
+- **Coverage:** only brands in the challenge release can be chosen. That means
+  single-ingredient, systemic, fully mapped products of drugs whose DDInter
+  listing is complete: 1,813 brands of 245 drugs. Other medicines, for example
+  many CNS drugs, are reported as not covered.
+- **What it shows:**
+  - the predicted class and the probability of each class (mean of the seed
+    ensemble), with a warning when the seeds disagree;
+  - the pair status: *training pair* (its public label is shown), *held-out
+    test pair* (the label stays hidden; the server never reads it) or
+    *unseen pair*;
+  - each drug's ATC codes and training interaction count, plus shared
+    training neighbours;
+  - the model's held-out private macro-F1 per class.
+
+  Two brands of the same ingredient are reported as possible duplication,
+  without a prediction.
+- **Safety:** predictions are model estimates. `None documented` means no
+  record in the source, never "safe".
+- **Shareable links:** a selection is stored in the URL, e.g.
+  `/gnn.html#a=MKROW004405&b=MKROW005648`.
+
+To serve the page from another checkout or worktree while reading data from
+the main checkout:
+
+```bash
+.venv/bin/python -m webapp.server --port 8766 --data-root /path/to/main/checkout
+```

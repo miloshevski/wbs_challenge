@@ -138,6 +138,7 @@ code, .mono { font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, mono
   font: inherit; font-weight: 600; padding: 8px 14px; border-radius: 8px; cursor: pointer;
   border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
 }
+a.btn { text-decoration: none; display: inline-flex; align-items: center; }
 .btn:hover:not(:disabled) { border-color: var(--accent); }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -271,3 +272,29 @@ dl.kv dd { margin: 0; word-break: break-word; }
 .model-meta { font-size: 12px; color: var(--muted); margin-top: 3px; }
 .meter { height: 6px; border-radius: 999px; background: color-mix(in srgb, var(--model) 15%, transparent); margin-top: 5px; overflow: hidden; }
 .meter > span { display: block; height: 100%; background: var(--model); border-radius: 999px; }
+
+/* page navigation */
+.page-nav { display: flex; gap: 12px; margin-top: 6px; font-size: 13px; flex-wrap: wrap; }
+.page-nav a { color: var(--muted); text-decoration: none; padding-bottom: 2px; border-bottom: 2px solid transparent; }
+.page-nav a:hover { color: var(--text); }
+.page-nav a[aria-current="page"] { color: var(--accent); border-bottom-color: var(--accent); font-weight: 600; }
+
+/* severity model page */
+.gnn-layout { display: grid; gap: 14px; padding: 14px; grid-template-columns: minmax(320px, 440px) minmax(0, 1fr); align-items: start; }
+@media (max-width: 860px) { .gnn-layout { grid-template-columns: minmax(0, 1fr); padding: 10px 16px; } }
+.chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 320px; }
+.badge-large { font-size: 18px; padding: 4px 14px; margin-top: 4px; }
+.gnn-headline { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.gnn-headline p { margin: 0; max-width: 420px; }
+.gnn-probs { display: grid; gap: 6px; }
+.gnn-prob-row { display: grid; grid-template-columns: 130px minmax(0, 1fr) 56px; gap: 10px; align-items: center; font-size: 13px; }
+.gnn-prob-value { text-align: right; font-variant-numeric: tabular-nums; }
+.gnn-bar { height: 10px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); overflow: hidden; }
+.gnn-fill { display: block; height: 100%; border-radius: 999px; }
+.fill-major { background: var(--major); }
+.fill-moderate { background: var(--moderate); }
+.fill-minor { background: var(--minor); }
+.fill-none_documented { background: var(--pending); }
+.gnn-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 10px 0; }
+.gnn-drug { border: 1px solid var(--border); border-radius: 8px; padding: 10px; background: var(--panel-2); }
+.gnn-drug .kv { margin-bottom: 0; }

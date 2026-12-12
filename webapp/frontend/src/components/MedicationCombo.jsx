@@ -5,7 +5,8 @@ import { CovBadge } from './common.jsx';
 const DEBOUNCE_MS = 180;
 
 /** Accessible search combobox over registry products. */
-export default function MedicationCombo({ role, excludeIds, onChoose }) {
+export default function MedicationCombo({ role, excludeIds, onChoose, endpoint = '/api/search', placeholder = 'Search name, ingredient, ATC, MKROW…',
+  emptyText = (query) => `No registry products match “${query}”.` }) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const [result, setResult] = useState(null); // { items, total, error, query }
@@ -22,7 +23,7 @@ export default function MedicationCombo({ role, excludeIds, onChoose }) {
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const data = await api(`/api/search?q=${encodeURIComponent(trimmed)}&limit=25`, { signal: controller.signal });
+        const data = await api(`${endpoint}?q=${encodeURIComponent(trimmed)}&limit=25`, { signal: controller.signal });
         const items = data.products.filter((p) => !excludeRef.current.has(p.product_id));
         setResult({ items, total: data.total_matches, query: trimmed });
         setActive(items.length ? 0 : -1);
@@ -34,7 +35,7 @@ export default function MedicationCombo({ role, excludeIds, onChoose }) {
       }
     }, DEBOUNCE_MS);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [trimmed, focusTick]);
+  }, [trimmed, focusTick, endpoint]);
 
   useEffect(() => {
     if (!open || active < 0) return;
@@ -63,7 +64,7 @@ export default function MedicationCombo({ role, excludeIds, onChoose }) {
   return (
     <div className="combo" data-role={role}>
       <input
-        id={`${role}-search`} type="search" autoComplete="off" placeholder="Search name, ingredient, ATC, MKROW…"
+        id={`${role}-search`} type="search" autoComplete="off" placeholder={placeholder}
         role="combobox" aria-expanded={open} aria-controls={listId} aria-autocomplete="list"
         aria-activedescendant={open && active >= 0 ? `${role}-opt-${active}` : undefined}
         value={query}
@@ -75,7 +76,7 @@ export default function MedicationCombo({ role, excludeIds, onChoose }) {
       <ul id={listId} className="suggestions" role="listbox" hidden={!open} ref={listRef}>
         {result?.error ? <li className="s-more">Search failed: {result.error}</li> : null}
         {!result?.error && items.length === 0 ? (
-          <li className="s-more" aria-disabled="true">No registry products match “{result?.query}”.</li>
+          <li className="s-more" aria-disabled="true">{emptyText(result?.query)}</li>
         ) : null}
         {items.map((p, i) => (
           <li
