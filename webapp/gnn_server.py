@@ -67,8 +67,28 @@ class Predictor:
                     ingredient=row.get('generic_name_multiple', '').strip(), atc_codes=row.get('code', ''),
                     strength=row.get('strength', ''), form=row.get('pharmacy_form', ''),
                     unavailable_reason=' '.join(reasons))
+        components_path = data / 'product_components.csv'
+        components_by_brand = {}
+        if components_path.is_file():
+            for component in read_csv(components_path):
+                components_by_brand.setdefault(component['brand_id'], []).append(component)
         for item in self.medicines.values():
-            item['supported'] = item['drug_id'] in self.index
+            components = components_by_brand.get(item['brand_id'])
+            if components is None:
+                components = [dict(ingredient=item['ingredient'], drug_id=item['drug_id'] or '',
+                                   mapping_basis='benchmark_mapping' if item['drug_id'] else 'unresolved',
+                                   route='systemic' if item['drug_id'] else 'unknown')]
+            for component in components:
+                component['supported'] = component['drug_id'] in self.index
+            item['components'] = components
+            item['supported'] = all(c['supported'] for c in components)
+            item['can_assess'] = any(c['supported'] for c in components)
+            item['coverage'] = f"{sum(c['supported'] for c in components)}/{len(components)} ingredients mapped"
+            if not item['supported']:
+                missing = ', '.join(c['ingredient'] for c in components if not c['supported'])
+                item['unavailable_reason'] = 'No unambiguous model ingredient for: ' + missing
+            else:
+                item.pop('unavailable_reason', None)
         self.drugs = drugs
         self.models = []
         for entry in checkpoint['models']:
@@ -100,13 +120,14 @@ class Predictor:
             m = self.medicines[brand_id]
             product = 'brand:' + brand_id
             nodes[product] = dict(id=product, label=m['name'], kind='product', detail=m.get('strength', ''), selected=True)
-            ingredient = m['drug_id'] if m['supported'] else 'unsupported:' + brand_id
-            nodes[ingredient] = dict(id=ingredient, label=m['ingredient'],
-                kind='drug' if m['supported'] else 'unsupported', selected=True,
-                detail=m.get('unavailable_reason', 'Ingredient node used by GraphSAGE'))
-            edges.append(dict(source=product, target=ingredient, kind='mapping'))
-            if m['supported'] and ingredient not in focus:
-                focus.append(ingredient)
+            for i, component in enumerate(m['components']):
+                ingredient = component['drug_id'] if component['supported'] else f'unsupported:{brand_id}:{i}'
+                nodes[ingredient] = dict(id=ingredient, label=component['ingredient'],
+                    kind='drug' if component['supported'] else 'unsupported', selected=True,
+                    detail=component['mapping_basis'] + '; route: ' + component.get('route', 'unknown'))
+                edges.append(dict(source=product, target=ingredient, kind='mapping'))
+                if component['supported'] and ingredient not in focus:
+                    focus.append(ingredient)
         neighbors = {}
         ids = list(self.index)
         for drug in focus:
@@ -122,8 +143,14 @@ class Predictor:
             for neighbor in shown:
                 if self.graph[self.index[drug], self.index[neighbor]] > 0:
                     edges.append(dict(source=drug, target=neighbor, kind='training'))
-        if len(focus) == 2:
-            edges.append(dict(source=focus[0], target=focus[1], kind='query'))
+        query_pairs = set()
+        if len(selected) == 2:
+            for left in self.medicines[selected[0]]['components']:
+                for right in self.medicines[selected[1]]['components']:
+                    if left['supported'] and right['supported'] and left['drug_id'] != right['drug_id']:
+                        query_pairs.add(tuple(sorted((left['drug_id'], right['drug_id']))))
+        for a, b in sorted(query_pairs):
+            edges.append(dict(source=a, target=b, kind='query'))
         return dict(nodes=list(nodes.values()), edges=edges, total_neighbors=len(neighbors),
                     shown_neighbors=len(shown), note='Training graph context, not an explanation or proof of the prediction. Edges do not include hidden test labels.')
 
@@ -131,20 +158,48 @@ class Predictor:
         if not isinstance(a, str) or not isinstance(b, str) or a not in self.medicines or b not in self.medicines:
             raise ValueError('Select two medicines from the available list')
         left, right = self.medicines[a], self.medicines[b]
-        if not left['supported'] or not right['supported']:
-            unavailable = [m for m in (left, right) if not m['supported']]
-            raise ValueError('Prediction unavailable: ' + ' '.join(m['name'] + ': ' + m['unavailable_reason'] for m in unavailable))
-        if left['drug_id'] == right['drug_id']:
-            raise ValueError('Select medicines with different active ingredients; this model does not support self-pairs')
-        pairs = torch.tensor([[self.index[left['drug_id']], self.index[right['drug_id']]]], dtype=torch.long)
-        with torch.inference_mode():
-            probabilities = torch.stack([model(self.features, self.graph, pairs).softmax(1)
-                                         for model in self.models]).mean(0)[0].tolist()
-        if not all(math.isfinite(p) for p in probabilities):
-            raise RuntimeError('Model returned invalid scores')
-        label = CLASSES[max(range(4), key=probabilities.__getitem__)]
-        return dict(severity=label, scores=dict(zip(CLASSES, probabilities)),
+        cross_pairs, missing, shared = [], [], []
+        for lc in left['components']:
+            for rc in right['components']:
+                item = dict(ingredient_a=lc['ingredient'], ingredient_b=rc['ingredient'],
+                            drug_a_id=lc['drug_id'], drug_b_id=rc['drug_id'])
+                if not lc['supported'] or not rc['supported']:
+                    missing.append(dict(**item, reason='Unresolved or unavailable ingredient mapping'))
+                elif lc['drug_id'] == rc['drug_id']:
+                    shared.append(dict(**item, reason='Shared ingredient: duplicate exposure and dose are not modeled'))
+                else:
+                    cross_pairs.append(item)
+        results = []
+        if cross_pairs:
+            pairs = torch.tensor([[self.index[p['drug_a_id']], self.index[p['drug_b_id']]]
+                                  for p in cross_pairs], dtype=torch.long)
+            with torch.inference_mode():
+                probabilities = torch.stack([model(self.features, self.graph, pairs).softmax(1)
+                                             for model in self.models]).mean(0).tolist()
+            for item, values in zip(cross_pairs, probabilities):
+                if not all(math.isfinite(p) for p in values):
+                    raise RuntimeError('Model returned invalid scores')
+                label = CLASSES[max(range(4), key=values.__getitem__)]
+                results.append(dict(**item, severity=label, scores=dict(zip(CLASSES, values))))
+        worst = max(results, key=lambda p: CLASSES.index(p['severity'])) if results else None
+        status = 'complete' if results and not missing and not shared else 'partial' if results else 'unavailable'
+        warnings = []
+        for medicine in (left, right):
+            routes = {c.get('route', 'unknown') for c in medicine['components']}
+            if routes != {'systemic'}:
+                warnings.append(medicine['name'] + ': ingredient-level extrapolation; product route/formulation is not validated.')
+        if len(left['components']) > 1 or len(right['components']) > 1:
+            warnings.append('Combination-product aggregation is exploratory and has not been validated by the single-ingredient benchmark.')
+        if missing or shared:
+            warnings.append('Incomplete assessment: the highest assessed severity is not an overall severity for these products.')
+        return dict(status=status, severity=worst['severity'] if worst and status == 'complete' else None,
+                    highest_assessed_severity=worst['severity'] if worst else None,
+                    scores=worst['scores'] if worst else {}, ingredient_pairs=results,
+                    unassessed_pairs=missing, shared_ingredients=shared, warnings=warnings,
+                    assessed_pairs=len(results), total_pairs=len(left['components']) * len(right['components']),
+                    aggregation='Highest predicted severity across distinct cross-product ingredient pairs. Scores refer only to the pair driving that maximum.',
                     medicines=[left, right], model_id=self.model_id, interpretation=INTERPRETATION)
+
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -201,8 +256,9 @@ def create_server(predictor, host='127.0.0.1', port=8766):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--data', type=Path, default=ROOT / 'data/gnn_challenge')
-    parser.add_argument('--model', type=Path, default=ROOT / 'reports/gnn/model.pt')
+    product_ready = (ROOT / 'data/gnn_products/drugs.csv').is_file() and (ROOT / 'reports/gnn_products/model.pt').is_file()
+    parser.add_argument('--data', type=Path, default=ROOT / ('data/gnn_products' if product_ready else 'data/gnn_challenge'))
+    parser.add_argument('--model', type=Path, default=ROOT / ('reports/gnn_products/model.pt' if product_ready else 'reports/gnn/model.pt'))
     parser.add_argument('--port', type=int, default=8766)
     parser.add_argument('--registry', type=Path, help='Optional full registry mapping CSV')
     args = parser.parse_args()

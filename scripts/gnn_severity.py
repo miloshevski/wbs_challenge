@@ -248,6 +248,7 @@ def main():
     train.add_argument('--data', type=Path, default=Path('data/gnn_challenge'))
     train.add_argument('--output', type=Path, default=Path('reports/gnn'))
     train.add_argument('--epochs', type=int, default=200)
+    train.add_argument('--seeds', type=int, nargs='+', default=[17, 42, 2026])
     train.add_argument('--patience', type=int, default=30)
     train.add_argument('--threads', type=int, default=2)
     pred = sub.add_parser('predict')
@@ -265,7 +266,7 @@ def main():
     if args.command == 'train':
         if args.epochs < 1 or args.patience < 1 or args.threads < 1:
             parser.error('epochs, patience and threads must be positive')
-        fit(args.data, args.output, epochs=args.epochs, patience=args.patience, threads=args.threads)
+        fit(args.data, args.output, seeds=tuple(args.seeds), epochs=args.epochs, patience=args.patience, threads=args.threads)
     elif args.command == 'predict':
         predict(args.data, args.model, args.input, args.output, args.kind)
     else:

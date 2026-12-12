@@ -44,9 +44,67 @@ class GNNUIBackendTests(unittest.TestCase):
         self.assertEqual(len(self.predictor.catalog()['medicines']), 3)
 
     def test_rejects_unmapped_and_same_ingredient_brands(self):
-        for a, b in [('A', 'unknown'), ('A', 'A'), ('A', 'A2'), (None, 'B'), ([], 'B')]:
+        for a, b in [('A', 'unknown'), (None, 'B'), ([], 'B')]:
             with self.assertRaises(ValueError):
                 self.predictor.predict(a, b)
+
+    def test_shared_ingredient_is_reported_without_self_pair_prediction(self):
+        result = self.predictor.predict('A', 'A2')
+        self.assertEqual(result['status'], 'unavailable')
+        self.assertIsNone(result['severity'])
+        self.assertEqual(result['assessed_pairs'], 0)
+        self.assertEqual(len(result['shared_ingredients']), 1)
+
+    def product_predictor(self, components):
+        root = Path(self.temp.name)
+        write_csv(root / 'product_components.csv', components,
+                  ['brand_id', 'ingredient', 'drug_id', 'mapping_basis', 'route'])
+        return Predictor(root, self.model)
+
+    def test_combination_assesses_all_cross_pairs_and_aggregates(self):
+        predictor = self.product_predictor([
+            dict(brand_id='A', ingredient='one', drug_id='a', mapping_basis='exact', route='unknown'),
+            dict(brand_id='A', ingredient='two', drug_id='b', mapping_basis='exact', route='unknown'),
+            dict(brand_id='B', ingredient='two', drug_id='b', mapping_basis='exact', route='systemic')])
+        result = predictor.predict('A', 'B')
+        self.assertEqual(result['total_pairs'], 2)
+        self.assertEqual(result['assessed_pairs'], 1)
+        self.assertEqual(len(result['shared_ingredients']), 1)
+        self.assertEqual(result['status'], 'partial')
+        self.assertIsNone(result['severity'])
+        self.assertIsNotNone(result['highest_assessed_severity'])
+        self.assertTrue(any('route/formulation' in w for w in result['warnings']))
+        graph = predictor.neighborhood('A', 'B')
+        self.assertEqual(sum(e['source'] == 'brand:A' and e['kind'] == 'mapping' for e in graph['edges']), 2)
+        reverse = predictor.predict('B', 'A')
+        self.assertEqual(result['highest_assessed_severity'], reverse['highest_assessed_severity'])
+        self.assertEqual(result['scores'], reverse['scores'])
+
+    def test_complete_two_by_two_uses_maximum_predicted_class(self):
+        root = Path(self.temp.name)
+        write_csv(root / 'drugs.csv', [dict(drug_id=d, drug_name=d, atc_codes='N01') for d in ('a', 'b', 'c', 'd')], ['drug_id', 'drug_name', 'atc_codes'])
+        torch.save(dict(drug_ids=['a', 'b', 'c', 'd'], classes=list(CLASSES), features=torch.randn(4, 3),
+                        graph=torch.zeros(4, 4), models=[dict(kind='gnn', state=self.network.state_dict())]), self.model)
+        predictor = self.product_predictor([
+            dict(brand_id=brand, ingredient=drug, drug_id=drug, mapping_basis='exact', route='systemic')
+            for brand, drug in [('A', 'a'), ('A', 'b'), ('B', 'c'), ('B', 'd')]])
+        result = predictor.predict('A', 'B')
+        self.assertEqual(result['status'], 'complete')
+        self.assertEqual(result['assessed_pairs'], 4)
+        expected = max((p['severity'] for p in result['ingredient_pairs']), key=CLASSES.index)
+        self.assertEqual(result['severity'], expected)
+        self.assertEqual(result['severity'], predictor.predict('B', 'A')['severity'])
+
+    def test_unmapped_component_keeps_partial_assessment_visible(self):
+        predictor = self.product_predictor([
+            dict(brand_id='A', ingredient='one', drug_id='a', mapping_basis='exact', route='systemic'),
+            dict(brand_id='A', ingredient='unresolved salt', drug_id='', mapping_basis='unresolved', route='systemic')])
+        result = predictor.predict('A', 'B')
+        self.assertEqual(result['status'], 'partial')
+        self.assertEqual(result['assessed_pairs'], 1)
+        self.assertEqual(result['total_pairs'], 2)
+        self.assertEqual(len(result['unassessed_pairs']), 1)
+        self.assertIsNone(result['severity'])
 
     def test_full_registry_includes_unsupported_combinations(self):
         root = Path(self.temp.name)
@@ -62,10 +120,8 @@ class GNNUIBackendTests(unittest.TestCase):
         self.assertEqual(catalog['supported_count'], 3)
         hot = next(m for m in catalog['medicines'] if m['brand_id'] == 'HOT')
         self.assertFalse(hot['supported'])
-        self.assertIn('Combination', hot['unavailable_reason'])
-        self.assertIn('unknown', hot['unavailable_reason'])
-        with self.assertRaisesRegex(ValueError, 'Prediction unavailable'):
-            predictor.predict('HOT', 'B')
+        self.assertIn('No unambiguous', hot['unavailable_reason'])
+        self.assertEqual(predictor.predict('HOT', 'B')['status'], 'unavailable')
         graph = predictor.neighborhood('HOT', 'B')
         self.assertTrue(any(n['kind'] == 'unsupported' for n in graph['nodes']))
         self.assertFalse(any(e['kind'] == 'query' for e in graph['edges']))
@@ -103,7 +159,7 @@ class GNNUIBackendTests(unittest.TestCase):
             return Request(base + '/api/predict', data=body, headers={'Content-Type': 'application/json'})
         with urlopen(request(b'{"medicine_a":"A","medicine_b":"B"}')) as response:
             self.assertIn(json.load(response)['severity'], CLASSES)
-        for body in (b'[]', b'{', b'{"medicine_a":"A","medicine_b":"A2"}'):
+        for body in (b'[]', b'{'):
             with self.assertRaises(HTTPError) as caught:
                 urlopen(request(body))
             self.assertEqual(caught.exception.code, 400)
