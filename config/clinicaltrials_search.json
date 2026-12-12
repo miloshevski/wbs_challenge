@@ -1,0 +1,7 @@
+{
+  "query": "\"drug interaction\" OR \"drug interactions\" OR \"drug-drug interaction\" OR \"drug-drug interactions\" OR \"drug drug interaction\" OR \"drug drug interactions\" OR \"pharmacokinetic interaction\" OR \"pharmacokinetic interactions\"",
+  "results_filter": "AREA[HasResults]true",
+  "page_size": 100,
+  "sort": "LastUpdatePostDate:desc",
+  "description": "Broad interaction-related full-text candidate search. All records require evidence review; lexical matches do not establish a DDI or its severity."
+}

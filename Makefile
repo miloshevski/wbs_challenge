@@ -1,6 +1,6 @@
 PYTHON ?= .venv/bin/python
 
-.PHONY: help pipeline build validate report test preview check-sources data-bundle import-data
+.PHONY: help pipeline build validate report test preview check-sources data-bundle import-data clinicaltrials graph validate-graph
 
 help:
 	@echo "make pipeline       Build, validate, and report"
@@ -9,6 +9,8 @@ help:
 	@echo "make check-sources  Check official source URLs (network required)"
 	@echo "make data-bundle    Package data and reports for Drive"
 	@echo "make import-data BUNDLE=/path/to/data.zip"
+	@echo "make clinicaltrials Download/resume full interaction-study JSONs with posted results"
+	@echo "make graph          Map registry drugs, link study candidates and export the knowledge graph"
 
 pipeline:
 	$(PYTHON) scripts/build_dataset.py
@@ -40,3 +42,13 @@ data-bundle:
 import-data:
 	@test -n "$(BUNDLE)" || (echo 'Provide BUNDLE=/path/to/data.zip'; exit 1)
 	$(PYTHON) scripts/data_bundle.py import "$(BUNDLE)"
+
+clinicaltrials:
+	$(PYTHON) scripts/download_clinicaltrials.py
+
+graph:
+	$(PYTHON) scripts/build_medication_graph.py
+	$(PYTHON) scripts/validate_medication_graph.py
+
+validate-graph:
+	$(PYTHON) scripts/validate_medication_graph.py

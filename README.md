@@ -22,6 +22,7 @@ tests/
 data/                          # Local only; ignored by Git
   raw/
     macedonian/lekovi.csv
+    ddinter/                   # Published DDI source files and terms
     sider/                     # Canonical downloaded filenames
       extracted/               # Optional decompressed source copies
   intermediate/                # SQLite database and source audit cache
@@ -80,6 +81,27 @@ Without `make`, the equivalent commands are:
 `make check-sources` optionally checks official URLs and caches the registry HTML audit. It does not download the full datasets. Remove a URL's cached JSON in `data/intermediate/source_checks/` to retry it.
 
 ## Which file to open
+
+To check the current work:
+
+```bash
+git status --short          # Uncommitted code/documentation changes
+git log --oneline -5        # Recent completed steps
+make test                  # Regression tests
+make validate-graph        # Source, mapping, study and graph checks
+```
+
+Read `reports/medication_kg_report.md` for measured coverage and limitations, and `reports/medication_kg_validation.json` for individual checks. These generated files are local and also included in the shared data bundle. To inspect an example product pair:
+
+```bash
+.venv/bin/python scripts/check_medication_pair.py MKROW000172 MKROW000517
+```
+
+For drug–drug interactions, see [the DDI source guide](docs/ddi.md). Download with `scripts/download_ddi.py`, then prepare with `scripts/prepare_ddi.py`. The DDI acquisition is separate from the SIDER side-effect pipeline.
+
+For supporting interaction-study evidence with posted results, run `make clinicaltrials`. Full JSONs, a study index and candidate evidence nodes are described in [the ClinicalTrials.gov guide](docs/clinicaltrials.md). These are study-evidence candidates requiring review; the acquisition does not create confirmed DDI edges.
+
+To map DDI entities to registry products and link study evidence candidates, run `make graph`. See [the knowledge graph guide](docs/knowledge_graph.md) for the product mappings, graph exports, review rules, validation and product-pair lookup. Start with `data/previews/ddi_study_pair_evidence_preview.csv` or `data/previews/ddi_registry_interactions_preview.csv` for small files.
 
 For browsing in VS Code, start with `data/previews/macedonian_side_effects_preview.csv`. The complete dataset is split into numbered files under `data/previews/macedonian_side_effects_parts/`. Avoid opening the full uncompressed datasets in the editor.
 
