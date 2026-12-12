@@ -324,7 +324,7 @@ pairs among eligible drugs, this reflects the real population rather than a
 sampling artifact. It also partly reflects that well-studied drugs have more
 documented interactions. Teams can exploit it legitimately.
 
-**DECISION: is the reference beatable enough?** At 0.76 the simple GNN is
+**Decided (2026-12-12): keep the reference as is (option A).** The original question was whether it is beatable enough. At 0.76 the simple GNN is
 well above the classic baselines, and its weakest class is `minor` (0.54).
 Strong teams have room to improve through typed edges (severity-aware message
 passing), approved side-effect features, ensembles and calibration of
