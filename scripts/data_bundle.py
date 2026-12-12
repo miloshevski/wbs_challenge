@@ -90,13 +90,64 @@ def unpack(root, source):
     print(f'Verified {len(records)} files; imported {len(pending)} into {root}')
 
 
+def split_bundle(source, part_bytes=80 * 1024 * 1024):
+    """Split a ZIP for connectors with upload-size limits; preserve all bytes."""
+    if part_bytes < 1:
+        raise ValueError('Part size must be positive')
+    parts = []
+    with source.open('rb') as handle:
+        number = 1
+        while block := handle.read(part_bytes):
+            part = source.with_name(source.name + f'.part{number:03d}')
+            part.write_bytes(block)
+            parts.append({'file': part.name, 'bytes': len(block), 'sha256': sha256(part)})
+            number += 1
+    if not parts:
+        raise ValueError('Cannot split an empty archive')
+    manifest = {'format': 'wbs-data-bundle-parts-v1', 'archive': source.name,
+                'bytes': source.stat().st_size, 'sha256': sha256(source), 'parts': parts}
+    path = source.with_suffix('.parts.json')
+    path.write_text(json.dumps(manifest, indent=2) + '\n')
+    print(f'Created {len(parts)} parts and {path}')
+    return path
+
+
+def import_bundle(root, source):
+    if source.suffix != '.json':
+        return unpack(root, source)
+    manifest = json.loads(source.read_text())
+    if manifest.get('format') != 'wbs-data-bundle-parts-v1' or not manifest.get('parts'):
+        raise ValueError('Unsupported multipart manifest')
+    names = set()
+    with tempfile.TemporaryDirectory(prefix='wbs-bundle-join-') as directory:
+        combined = Path(directory) / 'combined.zip'
+        with combined.open('wb') as output:
+            for item in manifest['parts']:
+                name = item['file']
+                if not isinstance(name, str) or Path(name).name != name or name in ('.', '..') or '\\' in name or ':' in name or name in names:
+                    raise ValueError(f'Invalid or duplicate part filename: {name}')
+                names.add(name)
+                part = source.parent / name
+                if not part.is_file():
+                    raise FileNotFoundError(f'Download this part into the manifest folder: {name}')
+                if part.stat().st_size != item['bytes'] or sha256(part) != item['sha256']:
+                    raise ValueError(f'Part checksum or size mismatch: {name}')
+                with part.open('rb') as incoming:
+                    shutil.copyfileobj(incoming, output)
+        if combined.stat().st_size != manifest['bytes'] or sha256(combined) != manifest['sha256']:
+            raise ValueError('Reassembled archive checksum or size mismatch')
+        return unpack(root, combined)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['pack', 'import'])
+    parser.add_argument('action', choices=['pack', 'import', 'split'])
     parser.add_argument('archive', type=Path)
     parser.add_argument('--root', type=Path, default=ROOT)
     args = parser.parse_args()
     if args.action == 'pack':
         pack(args.root.resolve(), args.archive.resolve())
+    elif args.action == 'split':
+        split_bundle(args.archive.resolve())
     else:
-        unpack(args.root.resolve(), args.archive.resolve())
+        import_bundle(args.root.resolve(), args.archive.resolve())
