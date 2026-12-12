@@ -1,0 +1,21 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+
+# Local datasets, generated outputs, and cached source downloads
+/data/
+/reports/
+/dist/
+*.csv
+*.tsv
+*.gz
+*.zip
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.log

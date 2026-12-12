@@ -1,0 +1,12 @@
+[
+  {
+    "registry_ingredient": "paracetamol",
+    "sider_ingredient": "acetaminophen",
+    "source_url": "https://pubchem.ncbi.nlm.nih.gov/compound/1983"
+  },
+  {
+    "registry_ingredient": "acetylsalicylic acid",
+    "sider_ingredient": "aspirin",
+    "source_url": "https://www.ncbi.nlm.nih.gov/mesh/D001241"
+  }
+]
