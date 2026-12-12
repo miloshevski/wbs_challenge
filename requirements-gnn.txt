@@ -1,0 +1,4 @@
+# Optional: reference GNN for the severity challenge (scripts/gnn_reference.py).
+# CPU-only build; install with:
+#   .venv/bin/pip install -r requirements-gnn.txt --index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0+cpu

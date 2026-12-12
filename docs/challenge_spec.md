@@ -296,8 +296,45 @@ A deliberately small model that other teams should be able to beat:
   stratified). Results are averaged over 3 fixed seeds.
 - **Fixed in advance:** the configuration is not tuned on test or leaderboard
   data, and is published with its train-only validation score.
-- **Implementation:** plain PyTorch on CPU. **DECISION:** this adds `torch` as
-  the project's first deep-learning dependency.
+- **Leakage control:** each epoch, graded training pairs are split 70/30
+  into message edges and supervision edges, so no supervised pair sees its own
+  edge during message passing. Test pairs never have one either. At
+  prediction time, all graded training pairs are message edges.
+- **Implementation:** `scripts/gnn_reference.py`, plain PyTorch 2.15 on CPU
+  (`requirements-gnn.txt`, optional; the rest of the project does not need
+  it). Runs are deterministic: a rerun gives a byte-identical submission in
+  about 15 seconds.
+
+### Reference result (release v1)
+
+| Model | Validation macro-F1 (3 seeds, train-only split) | Private macro-F1 | 95% CI | Public | F1 none / minor / moderate / major |
+| --- | --- | --- | --- | --- | --- |
+| GraphSAGE reference | 0.715 ± 0.015 | **0.761** | 0.727–0.801 | 0.767 | 0.89 / 0.54 / 0.78 / 0.83 |
+| Best classic baseline (ATC + label profile) | — | 0.598 | 0.572–0.625 | 0.590 | 0.75 / 0.26 / 0.69 / 0.69 |
+
+The configuration above was fixed before any test score was computed and has
+not been changed since. The validation score (0.715) and test score (0.761)
+agree, so the test split is not unusually easy for this model.
+
+**Degree signal (expected, not a leak).** A model using only the two drugs'
+training degrees reaches macro-F1 0.386 against 0.167 for a constant guess.
+Drugs with many documented interactions are more likely to have another one.
+Because `none_documented` pairs are a uniform sample of *all* undocumented
+pairs among eligible drugs, this reflects the real population rather than a
+sampling artifact. It also partly reflects that well-studied drugs have more
+documented interactions. Teams can exploit it legitimately.
+
+**DECISION: is the reference beatable enough?** At 0.76 the simple GNN is
+well above the classic baselines, and its weakest class is `minor` (0.54).
+Strong teams have room to improve through typed edges (severity-aware message
+passing), approved side-effect features, ensembles and calibration of
+`minor`, so the reference seems beatable. The risk is that no team beats it
+and everyone scores 0. Options:
+- **A — keep as is.** This is the recommendation: the configuration is plain
+  and untuned.
+- **B — publish a weaker reference.** For example, ATC features only without
+  the degree feature, or a single seed. Choose this before release, without
+  looking at test scores again.
 - **Baselines reported alongside:** a majority class (`moderate`) predictor, a
   stratified random predictor, and logistic regression on ATC-pair features.
   These show where the reference stands.
@@ -416,5 +453,5 @@ and `dct:rights`, the last holding the safety statement from Section 1.
 
 1. ~~`scripts/build_challenge_dataset.py`~~: done (release v1).
 2. ~~`scripts/evaluate_submission.py`~~ and ~~baselines~~: done.
-3. Reference GraphSAGE and baselines, with fixed configuration and seeds.
+3. ~~Reference GraphSAGE and baselines~~: done.
 4. DCAT-AP catalogue in JSON-LD, generated from the release manifest.
