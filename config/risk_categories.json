@@ -1,0 +1,69 @@
+{
+  "description": "Pharmacodynamic risk categories used as interpretable pair features. A category is present for a drug when an OnSIDES label effect name matches one of its case-insensitive patterns. Two drugs sharing a category can have additive effects; this is a hypothesis-generating feature, not a documented interaction. Patterns match MedDRA preferred/lowest-level term names as distributed in OnSIDES.",
+  "categories": {
+    "bleeding": {
+      "rationale": "Additive bleeding risk (anticoagulants, antiplatelets, NSAIDs, SSRIs).",
+      "patterns": ["haemorrhag", "hemorrhag", "bleeding", "haematoma", "hematoma", "melaena", "melena", "haematemesis", "hematemesis", "epistaxis", "ecchymosis", "coagulopathy", "prothrombin time prolonged", "international normalised ratio increased", "inr increased"]
+    },
+    "qt_prolongation": {
+      "rationale": "Additive QT prolongation and torsade de pointes.",
+      "patterns": ["qt prolong", "electrocardiogram qt", "torsade", "long qt", "ventricular tachycardia", "ventricular arrhythmia"]
+    },
+    "serotonin_toxicity": {
+      "rationale": "Serotonergic drugs combined can cause serotonin syndrome.",
+      "patterns": ["serotonin syndrome", "serotonin toxicity"]
+    },
+    "cns_respiratory_depression": {
+      "rationale": "Additive sedation and respiratory depression (opioids, benzodiazepines, sedatives).",
+      "patterns": ["respiratory depression", "respiratory arrest", "somnolence", "sedation", "coma", "depressed level of consciousness", "hypoventilation"]
+    },
+    "hypotension": {
+      "rationale": "Additive blood-pressure lowering.",
+      "patterns": ["hypotension", "orthostatic", "syncope", "blood pressure decreased"]
+    },
+    "bradycardia_conduction": {
+      "rationale": "Additive bradycardia or AV block.",
+      "patterns": ["bradycardia", "atrioventricular block", "heart block", "sinus arrest", "heart rate decreased"]
+    },
+    "hyperkalaemia": {
+      "rationale": "Additive potassium retention.",
+      "patterns": ["hyperkalaemia", "hyperkalemia", "blood potassium increased"]
+    },
+    "hypokalaemia_electrolyte": {
+      "rationale": "Potassium/magnesium loss increases arrhythmia risk with other drugs.",
+      "patterns": ["hypokalaemia", "hypokalemia", "hypomagnesaemia", "hypomagnesemia", "blood potassium decreased"]
+    },
+    "hypoglycaemia": {
+      "rationale": "Additive glucose lowering.",
+      "patterns": ["hypoglycaemia", "hypoglycemia", "blood glucose decreased"]
+    },
+    "nephrotoxicity": {
+      "rationale": "Additive kidney injury.",
+      "patterns": ["renal failure", "acute kidney injury", "renal impairment", "nephrotox", "renal injury", "blood creatinine increased", "nephropathy toxic"]
+    },
+    "hepatotoxicity": {
+      "rationale": "Additive liver injury.",
+      "patterns": ["hepatotox", "hepatic failure", "hepatitis", "liver injury", "drug-induced liver injury", "jaundice", "hepatic enzyme increased", "transaminases increased", "alanine aminotransferase increased"]
+    },
+    "myelosuppression": {
+      "rationale": "Additive bone-marrow suppression.",
+      "patterns": ["neutropenia", "agranulocytosis", "pancytopenia", "thrombocytopenia", "bone marrow failure", "myelosuppression", "leukopenia", "aplastic anaemia", "aplastic anemia"]
+    },
+    "seizures": {
+      "rationale": "Additive lowering of the seizure threshold.",
+      "patterns": ["seizure", "convulsion", "epilep", "status epilepticus"]
+    },
+    "myopathy_rhabdomyolysis": {
+      "rationale": "Additive muscle toxicity.",
+      "patterns": ["rhabdomyolysis", "myopathy", "myositis", "blood creatine phosphokinase increased"]
+    },
+    "anticholinergic": {
+      "rationale": "Additive anticholinergic burden.",
+      "patterns": ["urinary retention", "anticholinergic", "dry mouth", "constipation", "mydriasis", "ileus paralytic"]
+    },
+    "lactic_acidosis_metabolic": {
+      "rationale": "Additive metabolic acidosis risk.",
+      "patterns": ["lactic acidosis", "metabolic acidosis"]
+    }
+  }
+}

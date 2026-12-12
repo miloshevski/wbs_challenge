@@ -1,6 +1,6 @@
 PYTHON ?= .venv/bin/python
 
-.PHONY: help pipeline build validate report test preview check-sources data-bundle split-bundle import-data clinicaltrials graph validate-graph serve
+.PHONY: help pipeline build validate report test preview check-sources data-bundle split-bundle import-data clinicaltrials graph validate-graph serve onsides risk
 
 help:
 	@echo "make pipeline       Build, validate, and report"
@@ -12,6 +12,8 @@ help:
 	@echo "make import-data BUNDLE=/path/to/data.zip"
 	@echo "make clinicaltrials Download/resume full interaction-study JSONs with posted results"
 	@echo "make graph          Map registry drugs, link study candidates and export the knowledge graph"
+	@echo "make onsides        Download the OnSIDES label side-effect release (CC BY 4.0)"
+	@echo "make risk           Build and evaluate the side-effect interaction-risk baseline"
 	@echo "make serve          Start the local web explorer on http://127.0.0.1:8765/"
 
 pipeline:
@@ -61,3 +63,9 @@ validate-graph:
 PORT ?= 8765
 serve:
 	$(PYTHON) -m webapp.server --port $(PORT)
+
+onsides:
+	$(PYTHON) scripts/download_onsides.py
+
+risk:
+	$(PYTHON) -m scripts.build_interaction_risk
