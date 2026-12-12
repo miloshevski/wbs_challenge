@@ -109,3 +109,31 @@ pipeline. The Docker build context excludes local data, reports, model weights a
 environments. The image definition has not been built in this workspace because
 the local Docker daemon is inaccessible. The base pipeline does not acquire a mandatory PyTorch dependency;
 GNN tests skip when its optional dependencies are absent.
+
+## Interactive medicine-pair UI
+
+From the independent worktree, with its generated snapshot and trained checkpoint:
+
+```bash
+cd /tmp/wbs-codex-gnn
+make gnn-ui
+# Or: .venv/bin/python -m webapp.gnn_server --port 8766
+```
+
+Open <http://127.0.0.1:8766/>. Search either selector by Latin or Cyrillic brand
+name, active ingredient, registry product ID or ATC code; select a product in
+each list, then click **Predict severity**. Products with identical names have
+distinct registry IDs. Each selected product shows its ingredient and ATC codes.
+The result displays the ensemble's predicted class and all four model class
+scores. Scores are not calibrated probabilities of harm. The app rejects pairs
+that map to the same ingredient because the model was trained on distinct-drug
+pairs. Changing a selection clears the old prediction.
+
+The server loads `reports/gnn/model.pt` once and performs actual CPU inference
+with the frozen ensemble. It requires only the generated `drugs.csv`,
+`brand_to_drug.csv` and checkpoint; it does not read hidden test labels or the
+original knowledge-graph database. It serves local assets without CDNs and
+binds only to localhost. Use `--data /path/to/snapshot --model /path/to/model.pt`
+for different artifact locations, or `make gnn-ui GNN_PORT=8767` for another port.
+This standalone app uses `webapp/gnn_static/`; it does not rebuild or modify the
+existing medication explorer frontend. Stop it with Ctrl+C.

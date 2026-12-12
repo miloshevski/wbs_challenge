@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Medicine Pair · Codex GNN</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar"><a href="/" class="brand"><span class="brand-mark" aria-hidden="true">↔</span> Medicine Pair</a><span class="pill">CODEX · GRAPHSAGE</span></header>
+  <main>
+    <section class="intro"><div><p class="eyebrow">MEDICINE INTERACTION EXPLORER</p><h1>Two medicines.<br>One model estimate.</h1><p class="lede">Explore how a graph neural network predicts the source-reported interaction severity between active ingredients.</p></div><div class="model-card"><span class="status-dot" aria-hidden="true"></span><span id="model-status" role="status">Loading trained model…</span></div></section>
+    <div id="load-error" class="error" role="alert" hidden><span id="load-message"></span> <button id="retry" type="button">Try again</button></div>
+    <form id="pair-form">
+      <div class="section-heading"><h2>Select your medicines</h2><span id="catalog-count">Loading medicine list…</span></div>
+      <div class="pair-grid">
+        <section class="medicine-card" aria-labelledby="heading-a"><div class="card-heading"><span class="number">01</span><h3 id="heading-a">First medicine</h3></div><label for="search-a">Search name, ingredient or ATC code</label><input id="search-a" type="search" placeholder="e.g. Aspirin or acetylsalicylic acid" autocomplete="off" disabled><label class="list-label" for="medicine-a">Choose a registry product <span id="count-a"></span></label><select id="medicine-a" size="5" required disabled aria-describedby="detail-a"><option value="">Loading…</option></select><div id="detail-a" class="selection-detail">Select a medicine to see its active ingredient.</div></section>
+        <button id="swap" class="swap" type="button" aria-label="Swap the selected medicines" disabled>⇄</button>
+        <section class="medicine-card" aria-labelledby="heading-b"><div class="card-heading"><span class="number">02</span><h3 id="heading-b">Second medicine</h3></div><label for="search-b">Search name, ingredient or ATC code</label><input id="search-b" type="search" placeholder="e.g. Ibuprofen" autocomplete="off" disabled><label class="list-label" for="medicine-b">Choose a registry product <span id="count-b"></span></label><select id="medicine-b" size="5" required disabled aria-describedby="detail-b"><option value="">Loading…</option></select><div id="detail-b" class="selection-detail">Select a medicine to see its active ingredient.</div></section>
+      </div>
+      <div class="action-row"><p id="selection-note">Select two medicines with different active ingredients.</p><button id="predict" type="submit" disabled>Predict severity <span aria-hidden="true">↗</span></button></div>
+    </form>
+    <p id="request-error" class="error" role="alert" hidden></p>
+    <section id="result" class="result" aria-labelledby="result-heading" aria-live="polite" hidden><div class="result-summary"><p class="eyebrow">MODEL PREDICTION</p><h2 id="result-heading"></h2><p id="result-pair"></p><p id="result-description"></p><span class="result-tag">Research estimate</span></div><div class="scores"><h3>Class scores</h3><p>Relative model scores across the four classes.</p><div id="score-bars"></div><small>These scores are not calibrated probabilities of harm.</small></div></section>
+    <aside class="research-note"><span aria-hidden="true">ⓘ</span><div><strong>For research and exploration.</strong><p>This is a model prediction, not a source-confirmed interaction or clinical advice. “None documented” means no record in the reference source; it does not mean a combination is safe. Do not use these results for prescribing or other patient decisions.</p></div></aside>
+    <footer><span>North Macedonia medicines register · DDInter severity classes</span><span id="model-id">Local, offline inference</span></footer>
+  </main>
+</body>
+</html>

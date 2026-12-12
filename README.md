@@ -179,3 +179,8 @@ The CPU GraphSAGE severity reference, audited challenge snapshot builder,
 ATC baseline and offline submission CLI are documented in
 [docs/gnn_solution.md](docs/gnn_solution.md). Install its optional
 `requirements-gnn.txt` separately from the existing data pipeline.
+
+To try the trained Codex GNN interactively, run `make gnn-ui` in its independent
+worktree and open <http://127.0.0.1:8766/>. Select two medicines to see the predicted
+severity and model class scores. The snapshot and trained checkpoint must exist;
+see the GNN instructions above for setup.

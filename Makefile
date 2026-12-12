@@ -69,3 +69,8 @@ onsides:
 
 risk:
 	$(PYTHON) -m scripts.build_interaction_risk
+
+.PHONY: gnn-ui
+GNN_PORT ?= 8766
+gnn-ui:
+	$(PYTHON) -m webapp.gnn_server --port $(GNN_PORT)
