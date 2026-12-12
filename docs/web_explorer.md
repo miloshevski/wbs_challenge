@@ -63,6 +63,13 @@ A check can be bookmarked or shared as a URL hash, for example
   dashed graph edges, labelled *pending review*. They show the link basis,
   shared fields/arms and study-level PK outcome indices (not pair-specific).
   They never change the source severity or count as confirmation.
+- **Model signals (optional):** when `make risk` has been run, each pair also
+  shows a dotted blue *model estimate* box with side-effect-profile signals per
+  ingredient pair (percentile among scored registry pairs, Major-likeness,
+  shared risk categories and the strongest drivers), plus the drug-disjoint
+  evaluation metrics. They are kept apart from source records and never change
+  a pair's status. Missing or low signals are not safety. Interaction details
+  show the same box. See [interaction_risk.md](interaction_risk.md).
 - **Graph:** a check loads only its subgraph: the selected products, their
   ingredients, mapped DDInter drugs, reported interactions and candidate
   studies. Scroll to zoom, drag the background to pan, drag nodes to pin them,

@@ -4,6 +4,7 @@ import { useExplorer } from '../lib/context.js';
 import {
   ComponentTable, CovBadge, DetailsHead, Highlight, KeyValues, OpenLink, PendingBadge, SevBadge, SourceLinks,
 } from './common.jsx';
+import ModelSignalBox from './ModelSignals.jsx';
 
 const PLACEHOLDER = <p className="muted">Select a node in the graph or an item in the results.</p>;
 
@@ -190,6 +191,8 @@ function InteractionDetails({ data, graphId, relations }) {
           <a href={e.study_url} target="_blank" rel="noopener">Open on ClinicalTrials.gov</a>
         </div>
       )) : <p className="muted">No candidate studies in the local snapshot. This says nothing about the interaction either way.</p>}
+      <h4>Model estimate</h4>
+      <ModelSignalBox modelSignals={data.model_signal} model={data.model} title="Side-effect profile signal for this pair" />
       <GraphActions graphId={graphId} relations={relations} />
       <SourceLinks links={data.source_links} />
     </>

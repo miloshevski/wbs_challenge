@@ -102,7 +102,7 @@ class WebappFixture(unittest.TestCase):
         (root / 'graph').mkdir()
         make_graph(root / 'graph')
         self.graph = GraphIndex(root / 'graph')
-        self.store = MedicationStore(root / 'kg.sqlite', self.graph)
+        self.store = MedicationStore(root / 'kg.sqlite', self.graph, risk_db_path=None)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -166,6 +166,33 @@ class StoreTests(WebappFixture):
         self.assertEqual(major['relations']['INVOLVES_DRUG']['total'], 1)
         sources = self.graph.neighborhood('interaction:x0', include_sources=True)
         self.assertIn('FROM_SOURCE', sources['relations'])
+
+    def test_model_signals_are_separate_and_optional(self):
+        pair = self.store.check('P5', ['P2'])['proposed_pairs'][0]
+        self.assertFalse(pair['model_signals']['available'])
+        risk = Path(self.tmp.name) / 'risk.sqlite'
+        with sqlite3.connect(risk) as db:
+            db.execute('''CREATE TABLE registry_pair_signals (pair_id, drug_a_id, drug_a_name, drug_b_id, drug_b_name,
+                documented_in_download, source_severity, drug_a_listing_complete, drug_b_listing_complete,
+                interaction_signal, signal_percentile, major_if_interacting, shared_risk_categories, shared_effects,
+                jaccard, top_signal_features)''')
+            db.execute("INSERT INTO registry_pair_signals VALUES ('D2|D4','D2','Aspirin','D4','Caffeine',0,'',1,0,"
+                       "0.91,0.99,0.4,'bleeding|hypotension',3,0.2,'both_bleeding:+0.50|cosine:+0.10')")
+        store = MedicationStore(Path(self.tmp.name) / 'kg.sqlite', self.graph, risk_db_path=risk,
+                                risk_summary_path=Path(self.tmp.name) / 'missing.json')
+        result = store.check('P5', ['P2', 'P1'])
+        by_partner = {p['product_b_id']: p for p in result['proposed_pairs']}
+        caffeine_aspirin = by_partner['P2']
+        # The source status is untouched by the model: still "no record", never "safe".
+        self.assertEqual(caffeine_aspirin['status'], 'no_record_in_downloaded_sources')
+        self.assertEqual(caffeine_aspirin['source_reported_interactions'], [])
+        signal = caffeine_aspirin['model_signals']['signals'][0]
+        self.assertFalse(signal['documented_in_download'])
+        self.assertEqual(signal['shared_risk_categories'], ['bleeding', 'hypotension'])
+        self.assertEqual(signal['top_signal_features'][0], {'feature': 'both_bleeding', 'contribution': 0.5})
+        self.assertEqual(by_partner['P1']['model_signals']['pairs_without_profiles'], ['D1|D4'])
+        self.assertEqual(result['summary']['undocumented_model_signals'], 1)
+        self.assertIn('never means a combination is safe', caffeine_aspirin['model_signals']['note'])
 
     def test_checksum_mismatch_is_rejected(self):
         path = Path(self.tmp.name) / 'graph' / 'nodes_0001.jsonl'

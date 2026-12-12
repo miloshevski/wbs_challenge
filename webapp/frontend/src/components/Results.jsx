@@ -1,5 +1,6 @@
 import { humanize, productName, STATUS_LABEL } from '../lib/api.js';
 import { ComponentTable, CovBadge, OpenLink, PendingBadge, SevBadge } from './common.jsx';
+import ModelSignalBox, { ModelNote } from './ModelSignals.jsx';
 
 const plural = (n) => (n === 1 ? 'y' : 'ies');
 
@@ -20,16 +21,20 @@ export default function Results({ result }) {
           {s.products_with_coverage_gaps.length
             ? <span className="badge cov-Partial">{s.products_with_coverage_gaps.length} product(s) with mapping gaps</span>
             : null}
+          {s.undocumented_model_signals
+            ? <span className="badge model">{s.undocumented_model_signals} model signal(s) without a source record</span>
+            : null}
         </div>
         <p className="interpretation">{result.interpretation}</p>
+        <ModelNote model={result.model} />
       </div>
-      {result.proposed_pairs.map((pair) => <PairCard key={pair.product_b_id} pair={pair} products={products} />)}
+      {result.proposed_pairs.map((pair) => <PairCard key={pair.product_b_id} pair={pair} products={products} model={result.model} />)}
       {result.current_pairs.length ? (
         <details className="more">
           <summary>Already among current medications ({result.current_pairs.length} pair(s) with records or shared ingredients)</summary>
           <div className="records" style={{ marginTop: 8 }}>
             {result.current_pairs.map((pair) => (
-              <PairCard key={`${pair.product_a_id}|${pair.product_b_id}`} pair={pair} products={products} />
+              <PairCard key={`${pair.product_a_id}|${pair.product_b_id}`} pair={pair} products={products} model={result.model} />
             ))}
           </div>
         </details>
@@ -48,7 +53,7 @@ export default function Results({ result }) {
   );
 }
 
-function PairCard({ pair, products }) {
+function PairCard({ pair, products, model }) {
   const a = products[pair.product_a_id];
   const b = products[pair.product_b_id];
   const gaps = [a, b].filter((info) => info.coverage_gaps.length || info.coverage_notes.length);
@@ -93,6 +98,7 @@ function PairCard({ pair, products }) {
             </ul>
           </div>
         ) : null}
+        <ModelSignalBox modelSignals={pair.model_signals} model={model} compact />
       </div>
     </article>
   );

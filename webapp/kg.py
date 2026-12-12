@@ -15,6 +15,11 @@ from scripts.check_medication_pair import check_pair
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DB = ROOT / 'data/intermediate/medication_kg.sqlite'
 DEFAULT_GRAPH_DIR = ROOT / 'data/processed/knowledge_graph'
+DEFAULT_RISK_DB = ROOT / 'data/intermediate/interaction_risk.sqlite'
+DEFAULT_RISK_SUMMARY = ROOT / 'reports/interaction_risk_summary.json'
+MODEL_SIGNAL_NOTE = ('Model estimate from single-drug label side-effect profiles (OnSIDES), trained on downloaded '
+                     'DDInter records. Not a documented interaction, not a probability of harm; a low or missing '
+                     'signal never means a combination is safe.')
 STUDY_RECORD_ROOT = ROOT / 'data/raw/clinicaltrials'
 
 SEVERITY_ORDER = {'Major': 0, 'Moderate': 1, 'Minor': 2, 'Unknown': 3}
@@ -177,12 +182,47 @@ def _casefold(value):
 class MedicationStore:
     """Read-only SQLite access. Each call opens its own connection (thread-safe)."""
 
-    def __init__(self, db_path=DEFAULT_DB, graph=None, record_root=STUDY_RECORD_ROOT):
+    def __init__(self, db_path=DEFAULT_DB, graph=None, record_root=STUDY_RECORD_ROOT,
+                 risk_db_path=DEFAULT_RISK_DB, risk_summary_path=DEFAULT_RISK_SUMMARY):
         self.db_path = Path(db_path)
         if not self.db_path.exists():
             raise FileNotFoundError(f'{self.db_path} not found; run `make graph` or import the data bundle.')
         self.graph = graph
         self.record_root = Path(record_root).resolve()
+        # Optional model-signal layer (`make risk`). The explorer works without it.
+        self.risk_db_path = Path(risk_db_path) if risk_db_path and Path(risk_db_path).exists() else None
+        self.risk_summary = _risk_summary(risk_summary_path) if self.risk_db_path else None
+
+    @contextmanager
+    def connect_risk(self):
+        db = sqlite3.connect(self.risk_db_path.resolve().as_uri() + '?mode=ro', uri=True)
+        try:
+            db.row_factory = sqlite3.Row
+            yield db
+        finally:
+            db.close()
+
+    def model_signals(self, first_ids, second_ids):
+        """Model-estimated signals for every mapped ingredient pair; kept apart from source records."""
+        if self.risk_db_path is None:
+            return {'available': False, 'signals': [], 'pairs_without_profiles': [],
+                    'note': 'Model signals are not built; run `make onsides` and `make risk`.'}
+        signals, missing = [], []
+        with self.connect_risk() as db:
+            for a in sorted(first_ids):
+                for b in sorted(second_ids):
+                    if a == b:
+                        continue
+                    low, high = sorted((a, b))
+                    row = db.execute('SELECT * FROM registry_pair_signals WHERE drug_a_id=? AND drug_b_id=?',
+                                     (low, high)).fetchone()
+                    if row is None:
+                        missing.append(f'{low}|{high}')
+                    else:
+                        signals.append(_signal_record(row))
+        signals.sort(key=lambda s: -s['interaction_signal'])
+        return {'available': True, 'signals': signals, 'pairs_without_profiles': sorted(set(missing)),
+                'note': MODEL_SIGNAL_NOTE}
 
     @contextmanager
     def connect(self):
@@ -285,7 +325,10 @@ class MedicationStore:
                 'highest_source_severity': records[0]['severity'] if records else None,
                 'source_reported_interactions': records,
                 'pending_study_candidate_count': sum(len(r['candidate_studies']) for r in records),
-                'shared_ddinter_identity_candidates': result['shared_ddinter_identity_candidates']}
+                'shared_ddinter_identity_candidates': result['shared_ddinter_identity_candidates'],
+                'model_signals': self.model_signals(
+                    {c['ddinter_id'] for c in info[first]['components'] if c['accepted']},
+                    {c['ddinter_id'] for c in info[second]['components'] if c['accepted']})}
 
     def check(self, proposed, current, include_current_pairs=True):
         current = [pid for pid in dict.fromkeys(current) if pid and pid != proposed]
@@ -326,10 +369,13 @@ class MedicationStore:
             'pending_study_candidates': sum(pair['pending_study_candidate_count'] for pair in proposed_pairs),
             'highest_source_severity': min((p['highest_source_severity'] for p in proposed_pairs
                                             if p['highest_source_severity']), key=severity_rank, default=None),
+            'model_signals_available': self.risk_db_path is not None,
+            'undocumented_model_signals': sum(1 for pair in proposed_pairs for s in pair['model_signals']['signals']
+                                              if not s['documented_in_download']),
         }
         return {'proposed': proposed, 'current': current, 'products': info,
                 'proposed_pairs': proposed_pairs, 'current_pairs': current_pairs, 'summary': summary,
-                'graph': self.check_graph(info, proposed_pairs + current_pairs),
+                'graph': self.check_graph(info, proposed_pairs + current_pairs), 'model': self.risk_summary,
                 'interpretation': INTERPRETATION, 'source_links': list(SOURCE_LINKS.values())}
 
     def check_graph(self, info, pairs):
@@ -387,7 +433,10 @@ class MedicationStore:
             item['study_title'] = titles.get(item['nct_id'])
             for key_name in ('shared_field_paths', 'shared_arm_labels', 'study_level_pk_outcome_indices'):
                 item[key_name] = _json_list(item[key_name])
+        signal = self.model_signals({record['drug_a_id']}, {record['drug_b_id']})
         return {'interaction': record, 'graph_id': record['interaction_id'], 'candidate_studies': evidence,
+                'model_signal': {**signal, 'signal': signal['signals'][0] if signal['signals'] else None},
+                'model': self.risk_summary,
                 'source_links': [SOURCE_LINKS['ddinter'], SOURCE_LINKS['ddinter_terms']],
                 'interpretation': ('Severity is the DDInter source label. Candidate studies are pending review; '
                                    'they neither confirm nor contradict this interaction or its severity.')}
@@ -459,7 +508,43 @@ class MedicationStore:
         return {'counts': counts,
                 'graph': {'nodes': len(self.graph.nodes), 'edges': len(self.graph.edges)} if self.graph else None,
                 'report_available': bool(data), 'interpretation': INTERPRETATION,
-                'source_links': list(SOURCE_LINKS.values())}
+                'model': self.risk_summary, 'source_links': list(SOURCE_LINKS.values())}
+
+
+def _signal_record(row):
+    record = dict(row)
+    for key in ('documented_in_download', 'drug_a_listing_complete', 'drug_b_listing_complete'):
+        record[key] = bool(record.get(key))
+    record['shared_risk_categories'] = [c for c in (record.get('shared_risk_categories') or '').split('|') if c]
+    features = []
+    for item in (record.get('top_signal_features') or '').split('|'):
+        if ':' in item:
+            name, value = item.rsplit(':', 1)
+            features.append({'feature': name, 'contribution': float(value)})
+    record['top_signal_features'] = features
+    return record
+
+
+def _risk_summary(path):
+    """Compact model metadata (evaluation on unseen drugs) shown next to every signal."""
+    path = Path(path)
+    if not path.exists():
+        return {'available': True, 'note': MODEL_SIGNAL_NOTE}
+    data = json.loads(path.read_text())
+    evaluation = data.get('evaluation', {})
+
+    def metric(task, name):
+        value = evaluation.get(task, {}).get('full', {}).get(name)
+        return value.get('mean') if isinstance(value, dict) else None
+
+    return {'available': True, 'generated_at': data.get('generated_at'),
+            'source': data.get('sources', {}).get('onsides'),
+            'scored_pairs': data.get('registry_scored_pairs', {}).get('pairs'),
+            'presence_auroc_unseen_drug': metric('documented_interaction', 'one_new_auroc'),
+            'presence_auroc_size_only': evaluation.get('documented_interaction', {}).get('size_only', {})
+            .get('one_new_auroc', {}).get('mean'),
+            'major_auroc_unseen_drug': metric('major_vs_moderate_minor', 'one_new_auroc'),
+            'note': MODEL_SIGNAL_NOTE}
 
 
 def _json_list(value):
