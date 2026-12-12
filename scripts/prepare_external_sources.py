@@ -9,7 +9,6 @@ Identity: DDInter name equality, the accepted OnSIDES/RxNorm mapping from `make 
 RxNav exact-name lookup. No fuzzy matching.
 """
 import html
-import io
 import json
 import re
 import sqlite3
@@ -96,10 +95,19 @@ def ddinter_name_index(kg, risk_db, rxnav_path):
             record = json.loads(line)
             rxnav[record['query'].casefold()] = record.get('rxcuis', [])
     unspecified = set(drugs.loc[drugs.source_route == 'unspecified', 'drug_id'])
-    return by_name, by_rxcui, rxnav, unspecified
+    onsides_names = {}
+    onsides_zip = ROOT / 'data/raw/onsides/onsides-v3.1.1.zip'
+    if onsides_zip.exists():
+        with zipfile.ZipFile(onsides_zip) as bundle:
+            vocab = pd.read_csv(bundle.open('csv/vocab_rxnorm_ingredient.csv'), dtype=str, keep_default_na=False)
+        grouped = defaultdict(set)
+        for rxcui, name in zip(vocab.rxnorm_id, vocab.rxnorm_name):
+            grouped[name.casefold()].add(rxcui)
+        onsides_names = {name: sorted(cuis) for name, cuis in grouped.items()}
+    return by_name, by_rxcui, rxnav, unspecified, onsides_names
 
 
-def resolve_name(name, by_name, by_rxcui, rxnav, unspecified):
+def resolve_name(name, by_name, by_rxcui, rxnav, unspecified, onsides_names=None):
     key = name.casefold()
     direct = by_name.get(key, set())
     if len(direct) == 1:
@@ -109,20 +117,31 @@ def resolve_name(name, by_name, by_rxcui, rxnav, unspecified):
         hits = {d for d in by_rxcui.get(cuis[0], set()) if d in unspecified}
         if len(hits) == 1:
             return next(iter(hits)), 'rxnav_exact_name_to_onsides_mapping'
+    cuis = (onsides_names or {}).get(key, [])
+    if len(cuis) == 1:
+        # RxNorm ingredient names (US) as distributed in OnSIDES, e.g. FDA "rifampin" -> rifampicin's RxCUI.
+        hits = {d for d in by_rxcui.get(cuis[0], set()) if d in unspecified}
+        if len(hits) == 1:
+            return next(iter(hits)), 'rxnorm_ingredient_name_to_onsides_mapping'
     return '', 'unmatched' if not direct else 'ambiguous'
 
 
-def build(root=ROOT):
+def build(root=ROOT, sources=('fda', 'zenodo', 'twosides')):
     kg = sqlite3.connect((root / 'data/intermediate/medication_kg.sqlite').resolve().as_uri() + '?mode=ro', uri=True)
     index = ddinter_name_index(kg, root / 'data/intermediate/interaction_risk.sqlite', root / 'data/raw/rxnav/rxnav_identity.jsonl')
-    OUT.unlink(missing_ok=True)
     out = sqlite3.connect(OUT)
-    summary = {}
+    summary_path = root / 'reports/external_sources_summary.json'
+    summary = json.loads(summary_path.read_text()) if summary_path.exists() else {}
+    tables = {'fda': ['fda_enzyme_roles'], 'zenodo': ['zenodo_pair_mechanisms', 'zenodo_pair_enzymes'],
+              'twosides': ['twosides_pair_signals', 'twosides_conditions', 'twosides_pair_summary']}
+    for source in sources:  # rebuild only the selected sources; others stay as loaded
+        for table in tables[source]:
+            out.execute(f'DROP TABLE IF EXISTS {table}')
 
     fda_rows = []
     for name in ('table_substrates_inhibitors_inducers.html', 'examples_cyp_transporter_interactions.html'):
         path = root / 'data/raw/fda_ddi_tables' / name
-        if path.exists():
+        if 'fda' in sources and path.exists():
             fda_rows += parse_fda(path, name)
     if fda_rows:
         fda = pd.DataFrame(fda_rows)
@@ -135,7 +154,7 @@ def build(root=ROOT):
                                        'by_role': fda.role.value_counts().to_dict()}
 
     zen = root / 'data/raw/zenodo_enzyme/Zenodo_dataset_v2.4.0.zip'
-    if zen.exists():
+    if 'zenodo' in sources and zen.exists():
         with zipfile.ZipFile(zen) as bundle:
             prefix = 'ddi-enzyme-severity-resource-2.4.0/data/'
             pairs = pd.read_csv(bundle.open(prefix + 'ddi_enzyme_database.csv'), dtype=str)
@@ -158,45 +177,51 @@ def build(root=ROOT):
                              'license': 'CC BY-NC-SA 4.0'}
 
     two = root / 'data/raw/twosides/TWOSIDES.csv.gz'
-    if two.exists() and (root / 'data/intermediate/interaction_risk.sqlite').exists():
+    if 'twosides' in sources and two.exists() and (root / 'data/intermediate/interaction_risk.sqlite').exists():
         by_rxcui = index[1]
         rx_to_drug = {cui: next(iter(ids)) for cui, ids in by_rxcui.items() if len(ids) == 1}
-        kept = []
-        total = 0
-        for chunk in pd.read_csv(two, dtype=str, chunksize=2_000_000):
+        total = kept = 0
+        conditions = {}
+        # Stream: each matched chunk is written immediately; condition names go to a dictionary table.
+        for chunk in pd.read_csv(two, dtype=str, chunksize=1_000_000):
             total += len(chunk)
             a = chunk.drug_1_rxnorn_id.map(rx_to_drug)
             b = chunk.drug_2_rxnorm_id.map(rx_to_drug)
             mask = a.notna() & b.notna() & (a != b)
             if mask.any():
-                part = chunk[mask].copy()
-                part['drug_1_ddinter_id'] = a[mask]
-                part['drug_2_ddinter_id'] = b[mask]
-                kept.append(part)
-            print(f'TWOSIDES rows scanned: {total:,}', flush=True)
-        signals = pd.concat(kept, ignore_index=True)
-        low = signals[['drug_1_ddinter_id', 'drug_2_ddinter_id']].min(axis=1)
-        high = signals[['drug_1_ddinter_id', 'drug_2_ddinter_id']].max(axis=1)
-        signals['pair_id'] = low + '|' + high
-        for column in ('A', 'B', 'C', 'D'):
-            signals[column] = pd.to_numeric(signals[column], errors='coerce')
-        for column in ('PRR', 'PRR_error', 'mean_reporting_frequency'):
-            signals[column] = pd.to_numeric(signals[column], errors='coerce')
-        signals.to_sql('twosides_pair_signals', out, index=False, chunksize=100_000)
+                part = chunk.loc[mask, ['condition_meddra_id', 'condition_concept_name', 'A', 'B', 'C', 'D', 'PRR',
+                                        'PRR_error', 'mean_reporting_frequency']]
+                conditions.update(zip(part.condition_meddra_id, part.condition_concept_name))
+                low = pd.concat([a[mask], b[mask]], axis=1).min(axis=1)
+                high = pd.concat([a[mask], b[mask]], axis=1).max(axis=1)
+                compact = pd.DataFrame({'pair_id': low + '|' + high, 'drug_a_id': low, 'drug_b_id': high,
+                                        'condition_meddra_id': pd.to_numeric(part.condition_meddra_id, errors='coerce')})
+                for column in ('A', 'B', 'C', 'D', 'PRR', 'PRR_error', 'mean_reporting_frequency'):
+                    compact[column] = pd.to_numeric(part[column], errors='coerce')
+                compact.to_sql('twosides_pair_signals', out, index=False, if_exists='append')
+                kept += len(compact)
+            print(f'TWOSIDES rows scanned: {total:,} kept: {kept:,}', flush=True)
+        pd.DataFrame({'condition_meddra_id': list(conditions), 'condition_name': list(conditions.values())}
+                     ).to_sql('twosides_conditions', out, index=False)
         out.execute('CREATE INDEX twosides_pair ON twosides_pair_signals(pair_id)')
-        summary_rows = signals.groupby('pair_id').agg(
-            conditions=('condition_meddra_id', 'nunique'), max_prr=('PRR', 'max'),
-            median_prr=('PRR', 'median'), max_cases=('A', 'max')).reset_index()
-        summary_rows.to_sql('twosides_pair_summary', out, index=False)
-        summary['twosides'] = {'rows_scanned': total, 'rows_kept': len(signals), 'pairs': int(signals.pair_id.nunique()),
+        out.execute('''CREATE TABLE twosides_pair_summary AS
+            SELECT pair_id, drug_a_id, drug_b_id, COUNT(DISTINCT condition_meddra_id) AS conditions,
+                   MAX(PRR) AS max_prr, AVG(PRR) AS mean_prr, MAX(A) AS max_cases
+            FROM twosides_pair_signals GROUP BY pair_id''')
+        out.execute('CREATE INDEX twosides_summary_pair ON twosides_pair_summary(pair_id)')
+        pairs = out.execute('SELECT COUNT(*) FROM twosides_pair_summary').fetchone()[0]
+        summary['twosides'] = {'rows_scanned': total, 'rows_kept': kept, 'pairs': pairs,
                                'license': 'not stated; local research use only'}
     out.commit()
     out.close()
     kg.close()
-    (root / 'reports/external_sources_summary.json').write_text(json.dumps(summary, indent=2) + '\n')
+    summary_path.write_text(json.dumps(summary, indent=2) + '\n')
     print(json.dumps(summary, indent=2))
     return summary
 
 
 if __name__ == '__main__':
-    build()
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('sources', nargs='*', choices=['fda', 'zenodo', 'twosides'], default=['fda', 'zenodo', 'twosides'])
+    build(sources=tuple(parser.parse_args().sources))

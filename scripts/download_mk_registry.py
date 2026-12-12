@@ -74,23 +74,38 @@ def fetch_list(s, directory):
     pages = directory / 'pages'
     pages.mkdir(parents=True, exist_ok=True)
     first = pages / 'page_001.html'
+
+    def expected_range(number):
+        return f'{(number - 1) * ROWS + 1}-'
+
+    def valid(path, number):
+        if not path.exists():
+            return False
+        match = re.search(r'(\d+)-(\d+) од \d+', path.read_text(encoding='utf-8'))
+        return bool(match) and match.group(0).startswith(expected_range(number))
+
+    # Discard cached pages fetched with the wrong page size (e.g. after a session reset).
+    for path in pages.glob('page_*.html'):
+        number = int(path.stem.split('_')[1])
+        if not valid(path, number):
+            print(f'discarding invalid cached {path.name}', flush=True)
+            path.unlink()
+
+    # The page size lives in the server session, so set it on every run before paging.
+    overview = s.get(f'{BASE}/drugsregister/overview', timeout=180)
+    overview.raise_for_status()
+    time.sleep(PAUSE)
+    response = s.post(f'{BASE}/drugsregister.grid.form', timeout=180,
+                      data={'t:ac': 'overview', 't:formdata': form_data(overview.text, 'form'), 'rowsPerPage': str(ROWS)})
+    response.raise_for_status()
+    if not re.search(rf'1-{ROWS} од', response.text):
+        raise RuntimeError('Rows-per-page setting was not applied; refusing to page at the default size.')
     if not first.exists():
-        overview = s.get(f'{BASE}/drugsregister/overview', timeout=180)
-        overview.raise_for_status()
-        token = form_data(overview.text, 'form')
-        time.sleep(PAUSE)
-        response = s.post(f'{BASE}/drugsregister.grid.form', timeout=180,
-                          data={'t:ac': 'overview', 't:formdata': token, 'rowsPerPage': str(ROWS)})
-        response.raise_for_status()
         first.write_text(response.text, encoding='utf-8')
-        time.sleep(PAUSE)
-    else:
-        s.get(f'{BASE}/drugsregister/overview', timeout=180)  # establish session state
+    time.sleep(PAUSE)
     first_html = first.read_text(encoding='utf-8')
     total = int(re.search(r'од (\d+)', first_html).group(1))
     count = -(-total // ROWS)
-    if not re.search(rf'1-{ROWS} од', first_html):
-        raise RuntimeError('Rows-per-page setting was not applied; refusing to page at the default size.')
     for number in range(2, count + 1):
         path = pages / f'page_{number:03d}.html'
         if path.exists():
@@ -104,6 +119,9 @@ def fetch_list(s, directory):
             content = payload.get('content') or json.dumps(payload)
         if 'detaileddrug/' not in content:
             raise RuntimeError(f'Page {number} returned no registry rows; stopping to avoid caching an error page.')
+        found = re.search(r'(\d+)-(\d+) од \d+', content)
+        if not found or not found.group(0).startswith(expected_range(number)):
+            raise RuntimeError(f'Page {number} has unexpected row range {found and found.group(0)}; stopping.')
         path.write_text(content, encoding='utf-8')
         print(f'list page {number}/{count}', flush=True)
         time.sleep(PAUSE)

@@ -43,6 +43,10 @@ class IdentityTests(unittest.TestCase):
                          ('D9', 'rxnav_exact_name_to_onsides_mapping'))
         self.assertEqual(resolve_name('twin', by_name, by_rxcui, rxnav, unspecified), ('', 'ambiguous'))
         self.assertEqual(resolve_name('multi', by_name, by_rxcui, rxnav, unspecified), ('', 'unmatched'))
+        onsides_names = {'rifampin us': ['9384'], 'two ids': ['1', '9384']}
+        self.assertEqual(resolve_name('Rifampin US', by_name, by_rxcui, {}, unspecified, onsides_names),
+                         ('D9', 'rxnorm_ingredient_name_to_onsides_mapping'))
+        self.assertEqual(resolve_name('two ids', by_name, by_rxcui, {}, unspecified, onsides_names), ('', 'unmatched'))
 
 
 class RegistryParserTests(unittest.TestCase):
