@@ -1,0 +1,66 @@
+{
+  "args": {
+    "db": "data\\intermediate\\medication_kg.sqlite",
+    "output_dir": "scripts\\train\\outputs",
+    "max_atc_level": 3,
+    "split": "random",
+    "cold_start_frac": 0.15,
+    "seed": 42,
+    "hidden_dim": 64,
+    "n_layers": 2,
+    "dropout": 0.3,
+    "lr": 0.005,
+    "weight_decay": 0.0001,
+    "epochs": 200,
+    "patience": 30,
+    "min_epochs": 30,
+    "supervision_ratio": 0.2,
+    "use_substance_id_embedding": false,
+    "mp_edges": "hierarchy+interaction",
+    "run_both_mp": true
+  },
+  "results": {
+    "baselines": {
+      "majority": {
+        "accuracy": 0.7297405189620758,
+        "macro_f1": 0.2812524040310793,
+        "per_class_f1": [
+          0.0,
+          0.843757212093238,
+          0.0
+        ]
+      },
+      "atc_backoff": {
+        "accuracy": 0.8283433133732535,
+        "macro_f1": 0.7497543565578574,
+        "per_class_f1": [
+          0.6426484907497566,
+          0.88751345532831,
+          0.7191011235955056
+        ]
+      }
+    },
+    "hierarchy+interaction": {
+      "best_epoch": 58,
+      "best_val_f1": 0.8662291724657677,
+      "test_accuracy": 0.9245508982035928,
+      "test_macro_f1": 0.8701512597334427,
+      "test_per_class_f1": [
+        0.8814814814814815,
+        0.9497515184980674,
+        0.7792207792207793
+      ]
+    },
+    "hierarchy": {
+      "best_epoch": 73,
+      "best_val_f1": 0.6859110009600046,
+      "test_accuracy": 0.743313373253493,
+      "test_macro_f1": 0.6905770414378646,
+      "test_per_class_f1": [
+        0.6450723638869745,
+        0.8035431825371718,
+        0.6231155778894473
+      ]
+    }
+  }
+}
