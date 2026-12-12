@@ -112,49 +112,74 @@ GNN tests skip when its optional dependencies are absent.
 
 ## Interactive medicine-pair UI
 
-From the independent worktree, with its generated snapshot and trained checkpoint:
+The app supports combination medicines by assessing the Cartesian product of
+the two products' ingredient lists. Three ingredients versus two means six
+cross-product pairs. It reports the highest predicted severity only when every
+pair can be assessed. The class scores belong to the ingredient pair driving
+that maximum, not to the whole product combination. This aggregation rule is
+exploratory; the ingredient-pair benchmark does not validate combination-product
+performance, route, dosage or formulation effects.
+
+All registry products remain searchable, including unknown-route and combination
+products. A route mismatch no longer blocks substance-identity exploration:
+a unique identity candidate can be used with an explicit unvalidated-route note.
+Ambiguous identities, complex descriptions and unknown substances are not
+silently resolved. The mapping uses existing component records and documented
+synonyms, with no fuzzy matching or salt stripping.
+
+The broader app graph is trained separately from the challenge reference. Build
+its local artifacts using the original prepared source exports:
 
 ```bash
-cd /tmp/wbs-codex-gnn
+.venv/bin/python -m scripts.build_gnn_products \
+  --source /path/to/existing/data/processed
+.venv/bin/python scripts/gnn_severity.py train \
+  --data data/gnn_products --output reports/gnn_products \
+  --seeds 42 --epochs 100 --patience 20
 make gnn-ui
-# Or: .venv/bin/python -m webapp.gnn_server --port 8766
 ```
 
-Open <http://127.0.0.1:8766/>. Search either selector by Latin or Cyrillic brand
-name, active ingredient, registry product ID or ATC code; select a product in
-each list, then click **Predict severity**. Products with identical names have
-distinct registry IDs. Each selected product shows its ingredient and ATC codes.
-The result displays the ensemble's predicted class and all four model class
-scores. Scores are not calibrated probabilities of harm. The app rejects pairs
-that map to the same ingredient because the model was trained on distinct-drug
-pairs. Changing a selection clears the old prediction.
+The product builder resolves the original registry component identities, expands
+the ingredient-node set, and selects training labels from source interactions
+among those nodes. ATC features come from single-ingredient registry products;
+combination ATC codes are not assigned to their components. `Unknown` labels
+remain excluded. Negative sampling uses the listing-completeness control.
+The original benchmark test pairs are excluded by mapping its public test inputs
+back to ingredients; the builder never reads hidden test labels. A generated
+manifest audits protected pairs, class counts, mappings and source hashes.
+The expanded app run uses seed 42, up to 100 epochs and patience 20, separately
+from the reference's three-seed configuration. Its validation result is recorded
+in `reports/gnn_products/validation.json`; the old reference score does not
+measure this model's performance.
 
-Search covers all 5,836 registry products when `registry_all.csv` is present.
-The dataset builder exports this UI catalog automatically; rerun the builder to
-add it to an older snapshot. Alternatively pass `--registry` pointing to an
-existing full `ddi_product_mapping.csv`. The public model mapping still contains
-only the 3,550 eligible products. Unsupported products remain searchable and
-selectable for inspection, with reasons shown and prediction disabled. For
-example, TYLOL HOT is a multi-ingredient product with an unknown route in the
-snapshot. This UI change does not add combination-product support to the frozen
-model or reinterpret route mappings.
+Open <http://127.0.0.1:8766/>. Search by Latin or Cyrillic brand name, active
+ingredient, registry product ID or ATC code. Select both medicines and click
+**Assess medicines**. Results include every assessed ingredient pair, missing
+mappings, shared ingredients and route/combination qualification notes.
+If some pairs are unresolved, the heading says **Partial assessment** and no
+overall severity is assigned. Shared ingredients are listed separately because
+self-interaction, duplicate exposure and dosage are outside this classifier.
+Even wholly unresolved products return their mapping/coverage details rather
+than fabricated predictions.
 
-The **Ingredient neighborhood** panel updates with either selection. Rectangles
-represent registry products; circles represent model ingredient nodes. Unsupported
-products have a separate dashed ingredient-description node, not an invented
-model mapping. Solid edges connect selected ingredients to graded training
-neighbors from the checkpoint graph; a dashed edge between supported selected
-ingredients marks the pair being queried, not a source-confirmed interaction.
-At most ten neighbors are displayed, prioritizing shared neighbors, with the
-shown/total count displayed. Click or keyboard-activate a node for details; use
-the zoom buttons and Reset view to inspect the drawing. This is training graph
-context, not a causal explanation of the prediction. No hidden labels are read.
+The **Ingredient neighborhood** panel draws each product linked to every
+resolved ingredient node and each unresolved component description. Solid edges
+show graded training neighbors from the checkpoint; dashed query edges mark
+cross-product ingredient pairs, not source-confirmed interactions. At most ten
+neighbors are displayed, prioritizing shared neighbors. Click or keyboard-
+activate nodes to inspect them; use the zoom buttons to inspect the drawing.
+This is graph context, not a causal explanation of the prediction.
 
-The server loads `reports/gnn/model.pt` once and performs actual CPU inference
-with the frozen ensemble. It requires the generated `drugs.csv`,
-`brand_to_drug.csv` and checkpoint, plus optional `registry_all.csv` for full search; it does not read hidden test labels or the
-original knowledge-graph database. It serves local assets without CDNs and
-binds only to localhost. Use `--data /path/to/snapshot --model /path/to/model.pt`
-for different artifact locations, or `make gnn-ui GNN_PORT=8767` for another port.
-This standalone app uses `webapp/gnn_static/`; it does not rebuild or modify the
-existing medication explorer frontend. Stop it with Ctrl+C.
+When both product artifacts exist, `make gnn-ui` selects `data/gnn_products` and
+`reports/gnn_products/model.pt`. Otherwise it uses the original reference
+artifacts. To select them explicitly:
+
+```bash
+.venv/bin/python -m webapp.gnn_server \
+  --data data/gnn_challenge --model reports/gnn/model.pt --port 8766
+```
+
+The server serves local assets without CDNs, binds only to localhost and never
+reads hidden test labels. The app uses `webapp/gnn_static/` and does not rebuild
+the existing medication explorer. Stop it with Ctrl+C. All data, weights and
+reports remain ignored by Git.

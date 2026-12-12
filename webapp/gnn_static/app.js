@@ -1,13 +1,7 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const names = {none_documented: 'None documented', minor: 'Minor', moderate: 'Moderate', major: 'Major'};
-const descriptions = {
-  none_documented: 'The model predicts the class used for pairs without a record in the reference source. This does not establish safety.',
-  minor: 'The model predicts that the reference source would report a minor interaction.',
-  moderate: 'The model predicts that the reference source would report a moderate interaction.',
-  major: 'The model predicts that the reference source would report a major interaction.'
-};
-let graphRevision = 0, graphZoom = 1;
+let graphRevision = 0, graphZoom = 1, graphHeight = 520;
 let medicines = [], byId = new Map(), chosen = {a: '', b: ''}, pending = false, revision = 0;
 function resetResult() {
   revision++;
@@ -18,11 +12,10 @@ function resetResult() {
 function refresh() {
   const left = byId.get(chosen.a), right = byId.get(chosen.b);
   const unavailable = [left, right].filter(m => m && !m.supported);
-  const same = left && right && left.supported && right.supported && left.drug_id === right.drug_id;
-  $('predict').disabled = pending || !left || !right || same || unavailable.length > 0;
+  $('predict').disabled = pending || !left || !right;
   $('swap').disabled = pending || !left || !right;
-  $('selection-note').textContent = same ? 'These products contain the same active ingredient. Choose a different ingredient.' : 'Select two medicines with different active ingredients.';
-  if (unavailable.length) $('selection-note').textContent = unavailable.map(m => `${m.name}: ${m.unavailable_reason}`).join(' ');
+  $('selection-note').textContent = 'Every ingredient in the first medicine is assessed against every ingredient in the second.';
+  if (unavailable.length) $('selection-note').textContent = 'Some ingredients are unresolved. You can inspect the assessment, but incomplete coverage will be shown explicitly.';
   for (const side of ['a', 'b']) {
     const item = byId.get(chosen[side]), detail = $(`detail-${side}`);
     detail.replaceChildren();
@@ -32,7 +25,8 @@ function refresh() {
     const small = document.createElement('small');
     small.textContent = `${item.cyrillic || item.name} · ${item.atc_codes.replaceAll('|', ', ') || 'ATC unavailable'} · ${item.brand_id}`;
     detail.append(strong, small);
-    if (!item.supported) { const reason = document.createElement('p'); reason.className = 'unsupported-note'; reason.textContent = `Prediction unavailable. ${item.unavailable_reason}`; detail.append(reason); }
+    const coverage = document.createElement('small'); coverage.textContent = item.coverage; detail.append(coverage);
+    if (!item.supported) { const reason = document.createElement('p'); reason.className = 'unsupported-note'; reason.textContent = `Incomplete mapping. ${item.unavailable_reason}`; detail.append(reason); }
   }
 }
 function renderOptions(side) {
@@ -43,7 +37,7 @@ function renderOptions(side) {
   if (selected && !visible.includes(selected)) visible.unshift(selected);
   const select = $(`medicine-${side}`);
   select.replaceChildren(new Option(matches.length ? '— Select a medicine —' : 'No medicines match your search', ''));
-  for (const item of visible) select.add(new Option(`${item.name}${item.supported ? '' : ' [not supported]'} · ${item.strength || item.ingredient} · ${item.brand_id}`, item.brand_id));
+  for (const item of visible) select.add(new Option(`${item.name}${item.supported ? '' : item.can_assess ? ' [partial mapping]' : ' [unresolved]'} · ${item.strength || item.ingredient} · ${item.brand_id}`, item.brand_id));
   select.value = chosen[side];
   $(`count-${side}`).textContent = `${matches.length} found`;
 }
@@ -58,7 +52,7 @@ async function load() {
     byId = new Map(medicines.map(m => [m.brand_id, m]));
     $('model-status').textContent = `${data.model.ensemble_size}-model ensemble · Ready`;
     $('model-id').textContent = `Model ${data.model.id} · Offline inference`;
-    $('catalog-count').textContent = `${medicines.length.toLocaleString()} ${data.full_registry ? 'registry' : 'eligible'} products · ${data.supported_count.toLocaleString()} supported`;
+    $('catalog-count').textContent = `${medicines.length.toLocaleString()} ${data.full_registry ? 'registry' : 'eligible'} products · ${data.supported_count.toLocaleString()} fully mapped`;
     for (const side of ['a', 'b']) {
       $(`search-${side}`).disabled = false;
       $(`medicine-${side}`).disabled = false;
@@ -94,17 +88,19 @@ $('pair-form').addEventListener('submit', async event => {
   resetResult();
   const requestRevision = revision;
   pending = true; refresh();
-  $('predict').textContent = 'Predicting…';
+  $('predict').textContent = 'Assessing ingredients…';
   $('pair-form').setAttribute('aria-busy', 'true');
   try {
     const response = await fetch('/api/predict', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({medicine_a: chosen.a, medicine_b: chosen.b})});
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Prediction failed. Please try again.');
     if (revision !== requestRevision) return;
-    $('result').dataset.severity = data.severity;
-    $('result-heading').textContent = names[data.severity];
+    $('result').dataset.severity = data.severity || 'incomplete';
+    $('result-heading').textContent = data.status === 'complete' ? names[data.severity] : data.status === 'partial' ? 'Partial assessment' : 'No assessable pairs';
     $('result-pair').textContent = data.medicines.map(m => `${m.name} (${m.ingredient})`).join(' + ');
-    $('result-description').textContent = descriptions[data.severity];
+    $('result-description').textContent = `${data.assessed_pairs} of ${data.total_pairs} ingredient pairs assessed. ${data.status === 'complete' ? 'Highest predicted severity across ingredient pairs: ' + names[data.severity] + '.' : data.highest_assessed_severity ? 'Highest among assessed pairs: ' + names[data.highest_assessed_severity] + '. This is not an overall product severity.' : 'Ingredient identity or shared-ingredient exposure could not be assessed by this interaction model.'}`;
+    renderIngredientPairs(data);
+    $('score-note').textContent = data.aggregation;
     $('score-bars').replaceChildren();
     for (const [label, value] of Object.entries(data.scores)) {
       const row = document.createElement('div');
@@ -124,7 +120,7 @@ $('pair-form').addEventListener('submit', async event => {
   } finally {
     pending = false;
     $('pair-form').removeAttribute('aria-busy');
-    $('predict').textContent = 'Predict severity ↗';
+    $('predict').textContent = 'Assess medicines ↗';
     refresh();
   }
 });
@@ -137,18 +133,21 @@ function svgElement(tag, attrs = {}) {
 }
 function setZoom(value) {
   graphZoom = Math.max(.6, Math.min(2, value));
-  const width = 1000 / graphZoom, height = 520 / graphZoom;
-  $('network').setAttribute('viewBox', `${500 - width / 2} ${260 - height / 2} ${width} ${height}`);
+  const width = 1000 / graphZoom, height = graphHeight / graphZoom;
+  $('network').setAttribute('viewBox', `${500 - width / 2} ${graphHeight / 2 - height / 2} ${width} ${height}`);
 }
 function drawGraph(data) {
-  const svg = $('network'); svg.replaceChildren(); setZoom(1);
+  const svg = $('network'); svg.replaceChildren();
   const positions = new Map();
   const products = data.nodes.filter(n => n.kind === 'product');
   const focus = data.nodes.filter(n => n.kind !== 'product' && n.selected);
   const neighbors = data.nodes.filter(n => !n.selected);
   products.forEach((n, i) => positions.set(n.id, {x: products.length === 1 ? 500 : 260 + i * 480, y: 70}));
-  focus.forEach((n, i) => positions.set(n.id, {x: focus.length === 1 ? 500 : 260 + i * 480, y: 210}));
-  neighbors.forEach((n, i) => positions.set(n.id, {x: 95 + (i % 5) * 200, y: 350 + Math.floor(i / 5) * 110}));
+  const columns = Math.min(4, focus.length), rows = Math.ceil(focus.length / 4);
+  focus.forEach((n, i) => positions.set(n.id, {x: 1000 * ((i % columns) + 1) / (columns + 1), y: 210 + Math.floor(i / 4) * 100}));
+  const neighborStart = 250 + rows * 100;
+  neighbors.forEach((n, i) => positions.set(n.id, {x: 95 + (i % 5) * 200, y: neighborStart + Math.floor(i / 5) * 110}));
+  graphHeight = Math.max(520, neighborStart + Math.ceil(neighbors.length / 5) * 110); setZoom(1);
   for (const edge of data.edges) {
     const from = positions.get(edge.source), to = positions.get(edge.target);
     const line = svgElement('line', {x1: from.x, y1: from.y, x2: to.x, y2: to.y, class: `edge ${edge.kind}`});
@@ -193,3 +192,17 @@ async function updateGraph() {
 $('zoom-in').addEventListener('click', () => setZoom(graphZoom * 1.2));
 $('zoom-out').addEventListener('click', () => setZoom(graphZoom / 1.2));
 $('zoom-reset').addEventListener('click', () => setZoom(1));
+
+function renderIngredientPairs(data) {
+  const container = $('ingredient-pairs'); container.replaceChildren();
+  const heading = document.createElement('h3'); heading.textContent = 'Ingredient-by-ingredient assessment'; container.append(heading);
+  const list = document.createElement('ul');
+  for (const pair of [...data.ingredient_pairs, ...data.unassessed_pairs, ...data.shared_ingredients]) {
+    const item = document.createElement('li');
+    const title = document.createElement('strong'); title.textContent = `${pair.ingredient_a} + ${pair.ingredient_b}`;
+    const outcome = document.createElement('span'); outcome.textContent = pair.severity ? names[pair.severity] : pair.reason;
+    item.append(title, outcome); list.append(item);
+  }
+  container.append(list);
+  for (const warning of data.warnings) { const p = document.createElement('p'); p.className = 'assessment-warning'; p.textContent = warning; container.append(p); }
+}
