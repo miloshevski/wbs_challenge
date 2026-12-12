@@ -1,13 +1,17 @@
-'use strict';
+import {medicineSearchIndex, matchesSearch, zoomViewport} from './ui-utils.mjs';
 const $ = id => document.getElementById(id);
 const names = {none_documented: 'None documented', minor: 'Minor', moderate: 'Moderate', major: 'Major'};
-let graphRevision = 0, graphZoom = 1, graphHeight = 520;
+let graphRevision = 0, graphHeight = 520;
+let graphFocus = null, graphHistory = [], inspectedNode = null;
+let graphView = {x: 0, y: 0, width: 1000, height: 520};
 let medicines = [], byId = new Map(), chosen = {a: '', b: ''}, pending = false, revision = 0;
-function resetResult() {
+function resetResult(resetGraph = true) {
   revision++;
   $('result').hidden = true;
   $('request-error').hidden = true;
-  updateGraph();
+  $('source-panel').hidden = true;
+  $('coverage-panel').hidden = true;
+  if (resetGraph) { graphHistory = []; graphFocus = null; updateGraph(); }
 }
 function refresh() {
   const left = byId.get(chosen.a), right = byId.get(chosen.b);
@@ -30,8 +34,8 @@ function refresh() {
   }
 }
 function renderOptions(side) {
-  const query = $(`search-${side}`).value.trim().toLocaleLowerCase();
-  const matches = medicines.filter(m => `${m.name} ${m.cyrillic} ${m.ingredient} ${m.atc_codes} ${m.brand_id}`.toLocaleLowerCase().includes(query));
+  const query = $(`search-${side}`).value;
+  const matches = medicines.filter(m => matchesSearch(m.searchIndex, query));
   const visible = matches;
   const selected = byId.get(chosen[side]);
   if (selected && !visible.includes(selected)) visible.unshift(selected);
@@ -48,9 +52,9 @@ async function load() {
     const response = await fetch('/api/medicines');
     if (!response.ok) throw new Error('Could not load the medicine list. Check that the GNN server is running.');
     const data = await response.json();
-    medicines = data.medicines;
+    medicines = data.medicines.map(m => ({...m, searchIndex: medicineSearchIndex(m)}));
     byId = new Map(medicines.map(m => [m.brand_id, m]));
-    $('model-status').textContent = `${data.model.ensemble_size}-model ensemble · Ready`;
+    $('model-status').textContent = data.model.ensemble_size === 1 ? 'GraphSAGE · Ready' : `${data.model.ensemble_size}-model ensemble · Ready`;
     $('model-id').textContent = `Model ${data.model.id} · Offline inference`;
     $('catalog-count').textContent = `${medicines.length.toLocaleString()} ${data.full_registry ? 'registry' : 'eligible'} products · ${data.supported_count.toLocaleString()} fully mapped`;
     for (const side of ['a', 'b']) {
@@ -85,7 +89,7 @@ $('retry').addEventListener('click', load);
 $('pair-form').addEventListener('submit', async event => {
   event.preventDefault();
   if ($('predict').disabled) return;
-  resetResult();
+  resetResult(false);
   const requestRevision = revision;
   pending = true; refresh();
   $('predict').textContent = 'Assessing ingredients…';
@@ -100,6 +104,8 @@ $('pair-form').addEventListener('submit', async event => {
     $('result-pair').textContent = data.medicines.map(m => `${m.name} (${m.ingredient})`).join(' + ');
     $('result-description').textContent = `${data.assessed_pairs} of ${data.total_pairs} ingredient pairs assessed. ${data.status === 'complete' ? 'Highest predicted severity across ingredient pairs: ' + names[data.severity] + '.' : data.highest_assessed_severity ? 'Highest among assessed pairs: ' + names[data.highest_assessed_severity] + '. This is not an overall product severity.' : 'Ingredient identity or shared-ingredient exposure could not be assessed by this interaction model.'}`;
     renderIngredientPairs(data);
+    renderEvidence(data);
+    renderCoverage(data);
     $('score-note').textContent = data.aggregation;
     $('score-bars').replaceChildren();
     for (const [label, value] of Object.entries(data.scores)) {
@@ -124,18 +130,22 @@ $('pair-form').addEventListener('submit', async event => {
     refresh();
   }
 });
-load();
 
 function svgElement(tag, attrs = {}) {
   const element = document.createElementNS('http://www.w3.org/2000/svg', tag);
   for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, value);
   return element;
 }
-function setZoom(value) {
-  graphZoom = Math.max(.6, Math.min(2, value));
-  const width = 1000 / graphZoom, height = graphHeight / graphZoom;
-  $('network').setAttribute('viewBox', `${500 - width / 2} ${graphHeight / 2 - height / 2} ${width} ${height}`);
+function applyView() {
+  $('network').setAttribute('viewBox', `${graphView.x} ${graphView.y} ${graphView.width} ${graphView.height}`);
 }
+function fitGraph() {
+  graphView = {x: -30, y: 0, width: 1060, height: graphHeight}; applyView();
+}
+function changeZoom(factor, anchor) {
+  graphView = zoomViewport(graphView, factor, anchor); applyView();
+}
+function setZoom() { fitGraph(); }
 function drawGraph(data) {
   const svg = $('network'); svg.replaceChildren();
   const positions = new Map();
@@ -153,6 +163,7 @@ function drawGraph(data) {
     const line = svgElement('line', {x1: from.x, y1: from.y, x2: to.x, y2: to.y, class: `edge ${edge.kind}`});
     const title = svgElement('title');
     title.textContent = {mapping: 'Registry product to ingredient', training: 'Graded training edge', query: 'Selected pair to predict (not an observed edge)'}[edge.kind];
+    line.dataset.source = edge.source; line.dataset.target = edge.target;
     line.append(title); svg.append(line);
   }
   for (const node of data.nodes) {
@@ -163,25 +174,40 @@ function drawGraph(data) {
     const text = svgElement('text', {y: node.kind === 'product' ? 5 : 46, 'text-anchor': 'middle'});
     text.textContent = node.label.length > 24 ? node.label.slice(0, 22) + '…' : node.label;
     group.append(shape, title, text);
-    const inspect = () => { $('graph-detail').textContent = `${node.label} · ${node.id} · ${node.detail || 'Registry product'}`; };
+    const inspect = () => {
+      inspectedNode = node;
+      $('graph-detail').textContent = `${node.label} · ${node.id} · ${node.detail || 'Registry product'}`;
+      $('explore-node').disabled = node.kind !== 'drug';
+      for (const other of svg.querySelectorAll('.graph-node')) other.classList.toggle('inspected', other === group);
+      for (const line of svg.querySelectorAll('.edge')) {
+        line.classList.toggle('highlight', line.dataset.source === node.id || line.dataset.target === node.id);
+      }
+    };
     group.addEventListener('click', inspect);
     group.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') {event.preventDefault(); inspect();} });
     svg.append(group);
   }
   $('graph-status').textContent = `Showing ${data.shown_neighbors} of ${data.total_neighbors} training neighbors. Shared neighbors appear first.`;
-  $('graph-detail').textContent = 'Click a node to inspect it. ' + data.note;
+  $('graph-detail').textContent = 'Select a node to inspect its links or explore its neighbors. ' + data.note;
+  inspectedNode = null; $('explore-node').disabled = true;
+  $('graph-back').disabled = graphHistory.length === 0;
+  const locationNode = data.nodes.find(n => n.id === graphFocus);
+  $('graph-location').textContent = locationNode ? `Exploring: ${locationNode.label}` : 'Selected medicines';
 }
 async function updateGraph() {
   const current = ++graphRevision;
   if (!chosen.a && !chosen.b) {
     $('network').replaceChildren();
+    inspectedNode = null; $('explore-node').disabled = true;
+    $('graph-back').disabled = true; $('graph-location').textContent = 'Selected medicines';
     $('graph-status').textContent = 'Select a medicine to explore its ingredient and training neighbors.';
     $('graph-detail').textContent = 'The graph uses the frozen model’s training edges, with at most ten neighboring ingredients.';
     return;
   }
   $('graph-status').textContent = 'Loading training graph…';
+  $('explore-node').disabled = true;
   try {
-    const response = await fetch('/api/graph', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({medicine_a: chosen.a, medicine_b: chosen.b})});
+    const response = await fetch('/api/graph', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({medicine_a: chosen.a, medicine_b: chosen.b, focus_id: graphFocus, limit: Number($('neighbor-limit').value)})});
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Could not load graph');
     if (current === graphRevision) drawGraph(data);
@@ -189,9 +215,9 @@ async function updateGraph() {
     if (current === graphRevision) { $('network').replaceChildren(); $('graph-status').textContent = error.message; }
   }
 }
-$('zoom-in').addEventListener('click', () => setZoom(graphZoom * 1.2));
-$('zoom-out').addEventListener('click', () => setZoom(graphZoom / 1.2));
-$('zoom-reset').addEventListener('click', () => setZoom(1));
+$('zoom-in').addEventListener('click', () => changeZoom(1.3));
+$('zoom-out').addEventListener('click', () => changeZoom(1 / 1.3));
+$('zoom-reset').addEventListener('click', fitGraph);
 
 function renderIngredientPairs(data) {
   const container = $('ingredient-pairs'); container.replaceChildren();
@@ -206,3 +232,90 @@ function renderIngredientPairs(data) {
   container.append(list);
   for (const warning of data.warnings) { const p = document.createElement('p'); p.className = 'assessment-warning'; p.textContent = warning; container.append(p); }
 }
+
+const evidenceLabels = {graded:'Source-reported grade', ungraded:'Source record: Unknown grade',
+  no_record:'No record in local download', withheld:'Withheld benchmark pair', not_configured:'Evidence not loaded',
+  unresolved:'Unresolved ingredient identity', shared_ingredient:'Shared ingredient; duplicate dose not assessed'};
+function renderEvidence(data) {
+  const container = $('source-records'); container.replaceChildren();
+  for (const pair of data.source_evidence) {
+    const row = document.createElement('article'); row.className = 'evidence-row';
+    const title = document.createElement('h3'); title.textContent = `${pair.ingredient_a} + ${pair.ingredient_b}`;
+    const evidence = pair.evidence;
+    const status = document.createElement('p'); status.className = 'source-status';
+    status.textContent = `${evidenceLabels[evidence.status]}${evidence.severity ? ': ' + names[evidence.severity] : ''}`;
+    const note = document.createElement('p'); note.textContent = evidence.note;
+    row.append(title, status, note);
+    if (evidence.url) {
+      const link = document.createElement('a'); link.href = evidence.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = `${evidence.source} · download source`;
+      const provenance = document.createElement('small');
+      provenance.textContent = `Files: ${evidence.source_files.join(', ') || 'unspecified'} · ${evidence.source_record_count || '?'} record(s) · snapshot ${evidence.snapshot}`;
+      row.append(link, provenance);
+    }
+    container.append(row);
+  }
+  $('source-panel').hidden = false;
+}
+function renderCoverage(data) {
+  const container = $('coverage-content'); container.replaceChildren();
+  const summary = document.createElement('p');
+  summary.textContent = `${data.coverage.predicted_pairs} of ${data.coverage.total_pairs} cross-product ingredient pairs predicted. ${data.coverage.unmapped_pairs} unresolved pair(s); ${data.coverage.shared_pairs} shared-ingredient pair(s).`;
+  container.append(summary);
+  for (const medicine of data.medicines) {
+    const heading = document.createElement('h3'); heading.textContent = `${medicine.name}: ${medicine.coverage}`; container.append(heading);
+    const list = document.createElement('ul');
+    for (const component of medicine.components) {
+      const li = document.createElement('li');
+      li.textContent = `${component.ingredient} — ${component.supported ? component.drug_id : 'unresolved'} · ${component.mapping_basis.replaceAll('_', ' ')} · route: ${component.route || 'unknown'}`;
+      list.append(li);
+    }
+    container.append(list);
+  }
+  for (const [status, count] of Object.entries(data.coverage.source_statuses)) {
+    const p = document.createElement('p'); p.textContent = `${evidenceLabels[status]}: ${count}`; container.append(p);
+  }
+  const note = document.createElement('p'); note.textContent = 'Ingredient mapping coverage, source-record coverage and model predictions are separate. Missing evidence never establishes safety.'; container.append(note);
+  $('coverage-panel').hidden = false;
+}
+
+
+$('explore-node').addEventListener('click', () => {
+  if (!inspectedNode || inspectedNode.kind !== 'drug') return;
+  graphHistory.push(graphFocus); graphFocus = inspectedNode.id; updateGraph();
+});
+$('graph-back').addEventListener('click', () => {
+  if (!graphHistory.length) return;
+  graphFocus = graphHistory.pop(); updateGraph();
+});
+$('graph-home').addEventListener('click', () => { graphHistory = []; graphFocus = null; updateGraph(); });
+$('neighbor-limit').addEventListener('change', updateGraph);
+const network = $('network');
+let pan = null;
+function svgPoint(event) {
+  const point = network.createSVGPoint(); point.x = event.clientX; point.y = event.clientY;
+  return point.matrixTransform(network.getScreenCTM().inverse());
+}
+network.addEventListener('wheel', event => {
+  event.preventDefault(); changeZoom(event.deltaY < 0 ? 1.15 : 1 / 1.15, svgPoint(event));
+}, {passive: false});
+network.addEventListener('pointerdown', event => {
+  if (event.target.closest('.graph-node')) return;
+  if (event.button !== 0) return;
+  pan = {point: svgPoint(event)}; network.setPointerCapture(event.pointerId);
+});
+network.addEventListener('pointermove', event => {
+  if (!pan) return;
+  const current = svgPoint(event);
+  graphView.x += pan.point.x - current.x; graphView.y += pan.point.y - current.y; applyView();
+});
+for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) network.addEventListener(name, () => { pan = null; });
+network.addEventListener('keydown', event => {
+  if (event.target !== network) return;
+  const directions = {ArrowLeft:[-1,0], ArrowRight:[1,0], ArrowUp:[0,-1], ArrowDown:[0,1]};
+  if (directions[event.key]) {
+    event.preventDefault(); const [x,y] = directions[event.key]; graphView.x += x * graphView.width * .1; graphView.y += y * graphView.height * .1; applyView();
+  } else if (['+','=', '-', '0'].includes(event.key)) {
+    event.preventDefault(); if (event.key === '0') fitGraph(); else changeZoom(event.key === '-' ? 1 / 1.3 : 1.3);
+  }
+});
+load();

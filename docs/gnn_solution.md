@@ -183,3 +183,45 @@ The server serves local assets without CDNs, binds only to localhost and never
 reads hidden test labels. The app uses `webapp/gnn_static/` and does not rebuild
 the existing medication explorer. Stop it with Ctrl+C. All data, weights and
 reports remain ignored by Git.
+
+## Search, evidence and graph navigation
+
+Search transliterates Macedonian Cyrillic to Latin for brand names and ingredient
+names, normalizes case, spacing and punctuation, and matches each query token.
+For example, `ибупрофен` finds products containing `ibuprofen`; both `тилол хот`
+and `TYLOL HOT` find the registry product. This is text search only: substance
+mapping rules and model inputs are unchanged. The UI module's pure search and
+viewport helpers have standalone checks:
+
+```bash
+node --test tests/test_gnn_ui_utils.mjs
+```
+
+Assessment results are displayed in three separate sections:
+
+- **Model prediction:** frozen GraphSAGE class scores and ingredient-pair predictions.
+- **Source evidence:** local DDInter ingredient records, their original grade,
+  source filenames, record count, download-page link and snapshot fingerprint.
+  `Unknown` is shown as an ungraded record. A missing record is an explicitly
+  incomplete source lookup, not a negative interaction finding. Evidence does
+  not overwrite model predictions or provide generated mechanisms/advice.
+- **Missing coverage and mapping limits:** mapped/unmapped ingredients, unassessed
+  and shared-ingredient pairs, route qualifications and source lookup states.
+
+Rerunning the product builder creates ignored `source_evidence.csv` and
+`protected_pairs.csv` artifacts alongside the model data. Source evidence is
+read by the explorer only; neither training nor inference uses it as a model
+input. Protected benchmark pairs are excluded from the evidence export and
+additionally blocked by the lookup service. The UI says **Withheld benchmark
+pair**, without exposing the label. A deployment without the evidence file says
+**Evidence not loaded**, independently of the GNN result. Do not distribute the
+explorer evidence artifact as a participant feature file.
+
+Graph navigation includes background dragging to pan, wheel/button zoom,
+**Fit view**, keyboard panning/zoom, and a 10/25/50 neighbor selector. Select
+an ingredient node to highlight its connections, then click **Explore selected
+ingredient** to expand its training neighborhood. **Back** restores the previous
+focus; **Selected medicines** returns to the original product context. Changing
+a medicine clears previous assessment panels and graph navigation history.
+The displayed graph remains a training graph, separate from source-evidence
+lookup; it contains no protected benchmark labels.
