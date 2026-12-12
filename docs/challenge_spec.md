@@ -314,11 +314,54 @@ F1_c = 2 · P_c · R_c / (P_c + R_c)   for c in {none_documented, minor, moderat
 macro-F1 = mean(F1_none_documented, F1_minor, F1_moderate, F1_major)
 ```
 
-- **Undefined F1.** If a class is never predicted, its F1 is 0.
+- **Class set.** The average runs over classes present in the true labels
+  or in the predictions. A present class that is never predicted, or a
+  predicted class that is absent, scores 0. Every v1 test part contains all
+  four classes, so in practice the mean is over all four.
 - **Reported with each score:** per-class precision, recall and F1, the
   confusion matrix, and a 95% bootstrap interval (1,000 resamples of test pairs,
   stratified).
 - **Ties.** Scores equal to 4 decimals are ranked by earlier submission.
+- **Implementation:** `scripts/evaluate_submission.py SUBMISSION.jsonl
+  [--json report.json]`. Invalid files score 0 and list every error.
+  The bootstrap uses 1,000 resamples drawn within each true class, with a
+  fixed seed.
+
+### Baselines (release v1, private part)
+
+Fixed configurations, public files only (`scripts/challenge_baselines.py`,
+`reports/challenge_baselines.md`):
+
+| Baseline | Macro-F1 | 95% CI | F1 none / minor / moderate / major |
+| --- | --- | --- | --- |
+| Always `moderate` (sample submission) | 0.126 | — | 0 / 0 / 0.50 / 0 |
+| Always `none_documented` | 0.167 | — | 0.67 / 0 / 0 / 0 |
+| Random, training class frequencies | 0.253 | 0.235–0.273 | 0.51 / 0 / 0.35 / 0.16 |
+| Logistic regression: ATC-pair features + training degree | 0.437 | 0.415–0.461 | 0.66 / 0.09 / 0.48 / 0.52 |
+| Same + each drug's training label profile (leave-one-out) | 0.598 | 0.572–0.625 | 0.75 / 0.26 / 0.69 / 0.69 |
+
+Constant predictions have no interval, because the class-stratified bootstrap
+keeps class counts fixed.
+
+**What the baselines show.**
+- **The task is learnable but not trivial.** ATC codes alone lift macro-F1 from
+  0.25 (random) to 0.44.
+- **Neighbour labels carry most of the signal.** Adding each drug's training
+  label profile reaches 0.60, so how a drug's other pairs are labelled matters
+  more than ATC codes. This is the "drugs that look alike interact alike"
+  signal a GNN aggregates, and a classic model with hand-made graph features
+  captures much of it.
+- **`minor` stays hard** (F1 ≤ 0.26), with only 41 test pairs.
+
+**DECISION: which baselines to publish.**
+- *Option A:* publish only the trivial baselines and the GNN reference. Teams
+  then discover graph-feature models themselves.
+- *Option B:* publish all of them. Teams see that 0.60 is reachable with
+  classic machine learning, which raises the bar.
+
+Either way, the reference must stay beatable: if the GNN reference scores
+around the 0.60 baseline, strong teams will need graph or hybrid methods to
+win.
 - **Beating the reference.** A team beats it when its private macro-F1 is above
   the reference's private macro-F1. If no team does, all teams score 0. The
   reference is not tuned toward a target value.
@@ -372,7 +415,6 @@ and `dct:rights`, the last holding the safety statement from Section 1.
 ## 12. Next implementation steps on this branch
 
 1. ~~`scripts/build_challenge_dataset.py`~~: done (release v1).
-2. `scripts/evaluate_submission.py`: validation, macro-F1, per-class report and
-   bootstrap interval.
+2. ~~`scripts/evaluate_submission.py`~~ and ~~baselines~~: done.
 3. Reference GraphSAGE and baselines, with fixed configuration and seeds.
 4. DCAT-AP catalogue in JSON-LD, generated from the release manifest.
