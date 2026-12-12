@@ -1,6 +1,6 @@
 PYTHON ?= .venv/bin/python
 
-.PHONY: help pipeline build validate report test preview check-sources data-bundle split-bundle import-data clinicaltrials graph validate-graph serve onsides risk
+.PHONY: help pipeline build validate report test preview check-sources data-bundle split-bundle import-data clinicaltrials graph validate-graph serve onsides risk challenge-data
 
 help:
 	@echo "make pipeline       Build, validate, and report"
@@ -14,6 +14,7 @@ help:
 	@echo "make graph          Map registry drugs, link study candidates and export the knowledge graph"
 	@echo "make onsides        Download the OnSIDES label side-effect release (CC BY 4.0)"
 	@echo "make risk           Build and evaluate the side-effect interaction-risk baseline"
+	@echo "make challenge-data Build the severity challenge release and leakage audit"
 	@echo "make serve          Start the local web explorer on http://127.0.0.1:8765/"
 
 pipeline:
@@ -69,3 +70,6 @@ onsides:
 
 risk:
 	$(PYTHON) -m scripts.build_interaction_risk
+
+challenge-data:
+	$(PYTHON) -m scripts.build_challenge_dataset
