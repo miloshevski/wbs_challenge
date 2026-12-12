@@ -1,0 +1,109 @@
+# Independent GraphSAGE severity solution
+
+This implementation lives on `codex/gnn-severity`, independently of the other
+GNN implementation. It predicts the four source-reported classes in
+`challenge_spec.md`. `none_documented` means absence from the reference source,
+not safety. Outputs are for research, not patient decisions.
+
+## Reproduce
+
+Run from this worktree. Keep all datasets and reports local:
+
+```bash
+python -m venv .venv
+.venv/bin/pip install -r requirements-gnn.txt --index-url https://download.pytorch.org/whl/cpu
+# For exact dependencies from the recorded Python 3.14 CPU run, use
+# requirements-gnn.lock.txt instead.
+.venv/bin/python scripts/gnn_dataset.py \
+  --source /path/to/existing/data/processed --output data/gnn_challenge
+.venv/bin/python -m unittest tests.test_gnn_dataset tests.test_gnn_severity -v
+.venv/bin/python scripts/gnn_severity.py train
+.venv/bin/python scripts/gnn_severity.py predict
+# Run only after freezing the model/configuration:
+.venv/bin/python scripts/gnn_severity.py evaluate
+```
+
+The dataset builder reads the existing product mapping, component mapping and
+DDInter interaction CSVs. It does not modify or rebuild those source files.
+Eligibility, Unknown exclusion, listing completeness across **all** source
+records and 1:1 negative sampling follow the challenge specification. Split seed
+2026 and per-class quotas produce an 80/20 train/test split. Coverage is retained
+while selecting held-out pairs; the builder fails if exact quotas are impossible.
+The manifest records source/output hashes, counts and leakage checks.
+
+Test inputs use unambiguous registry brand IDs. Prediction also accepts Latin
+and Cyrillic brand names when they resolve to exactly one ingredient. Unknown
+and ambiguous names raise an error rather than silently selecting a drug. The
+brand mapping includes those names; this is a deliberate extension of the draft
+mapping schema. Generated test labels contain ingredient IDs for organiser audit
+only. Never provide `test_labels.csv` to a participant container.
+
+## Model and validation
+
+Two mean-aggregation GraphSAGE layers, width 64, ReLU, dropout 0.2; a symmetric
+MLP decoder receives elementwise products and absolute embedding differences.
+Features are multi-hot ATC prefixes of lengths 1, 3, 4 and 5, plus log1p graded
+training degree. The graph is undirected and uses only graded training edges;
+`none_documented` is supervision only. Isolated nodes have zero neighbor means.
+No drug names, online lookups, source severity attributes or hidden labels are
+model features.
+
+A stratified 10% validation split is taken from released training pairs with
+seed 2026 and coverage retained. Validation pairs are absent from both the
+message-passing graph and degree features. Adam uses learning rate 0.01 and
+inverse-frequency weighted cross entropy, at most 200 epochs, stopping after
+30 epochs without improvement in validation macro-F1. Seeds are 17, 42 and 2026.
+Each seed's selected epoch count is used to refit a fresh model on all released
+training pairs. Probabilities are averaged over the three refits. The fitting
+command never opens test inputs or labels.
+
+The ATC baseline is weighted multinomial logistic regression with symmetric ATC
+product/difference features, implemented with a PyTorch linear layer and the
+same validation/refit procedure. It excludes graph degree. Majority (actual
+training majority, `none_documented`) and stratified random baselines are also
+reported on validation. The draft's constant `moderate` example is not the
+empirical majority in this dataset.
+
+`reports/gnn/validation.json` records per-seed selected epochs, validation
+metrics, ensemble scores, dependency versions and the training-file hash.
+`reports/gnn/model.pt` contains the final graph, features and ensemble weights.
+`reports/gnn/submission.jsonl` is challenge-format prediction output.
+`reports/gnn/test_metrics.json` reports overall/public/private macro-F1,
+per-class precision/recall/F1, confusion matrices and 1,000-resample stratified
+95% bootstrap intervals (seed 2026). Missing, duplicate or invalid predictions
+are rejected. Run the ATC baseline on the same test pairs with:
+
+```bash
+.venv/bin/python scripts/gnn_severity.py predict --kind atc_linear \
+  --output reports/gnn/atc_submission.jsonl
+.venv/bin/python scripts/gnn_severity.py evaluate \
+  --predictions reports/gnn/atc_submission.jsonl \
+  --output reports/gnn/atc_test_metrics.json
+```
+
+For a fair comparison between implementations, use **identical** `drugs.csv`,
+`brand_to_drug.csv`, `train.csv`, `test_input.jsonl` and organiser labels, checking
+file hashes. Matching class counts or seeds alone does not establish matching
+splits. This implementation accepts an existing snapshot in these formats with
+`--data`; the independent builder is optional. Freeze both configurations before
+evaluating the common test. The local independent snapshot is a demonstration,
+not evidence that one implementation beats the other.
+
+## Container
+
+```bash
+docker build -f Dockerfile.gnn -t wbs-codex-gnn .
+docker run --rm --network none --cpus 2 --memory 8g \
+  -v "$PWD/data/gnn_challenge:/data:ro" -v "$PWD/reports/gnn:/output" \
+  wbs-codex-gnn
+# Use an allowlisted public-data directory for participant runs.
+docker run --rm --network none --cpus 2 --memory 8g \
+  -v "$PWD/data/gnn_challenge:/data:ro" -v "$PWD/reports/gnn:/output" \
+  wbs-codex-gnn predict --data /data --model /output/model.pt \
+  --input /data/test_input.jsonl --output /output/submission.jsonl
+```
+
+Image building requires network access for packages; training and prediction
+run offline. The container definition is supplied separately from the existing
+pipeline. The base pipeline does not acquire a mandatory PyTorch dependency;
+GNN tests skip when its optional dependencies are absent.

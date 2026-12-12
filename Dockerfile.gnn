@@ -1,0 +1,8 @@
+FROM python:3.14-slim
+WORKDIR /app
+ENV OMP_NUM_THREADS=2 MKL_NUM_THREADS=2
+COPY requirements-gnn.lock.txt .
+RUN pip install --no-cache-dir -r requirements-gnn.lock.txt --index-url https://download.pytorch.org/whl/cpu
+COPY scripts/gnn_dataset.py scripts/gnn_severity.py ./scripts/
+ENTRYPOINT ["python", "scripts/gnn_severity.py"]
+CMD ["train", "--data", "/data", "--output", "/output"]
