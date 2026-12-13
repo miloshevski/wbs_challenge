@@ -80,7 +80,7 @@ or commit them.
 
 | App | Command | URL | Needs |
 | --- | --- | --- | --- |
-| Interaction explorer + GNN severity page | `make serve` | http://localhost:8765/ and `/gnn.html` | graph data; the GNN page also needs `data/challenge/v1` and `make challenge-gnn` |
+| Interaction explorer + GNN severity page | `make serve` | http://localhost:8765/ and `/gnn.html` | graph data; the GNN page also needs `data/challenge/v1` and `make challenge-gnn`. The page shows the GraphSAGE member only, not the full reference ensemble. |
 | Alternative Codex GNN app (neighbourhood graph, 3D embeddings) | `make gnn-ui` | http://localhost:8766/ | its own artifacts, built as below |
 
 Build the Codex app's artifacts once, from the repository root:
@@ -224,9 +224,9 @@ Checked for release v1 (`manifest.json` and `scripts/check_coverage_shortcut.py`
 - **No coverage shortcut:** predicting from download coverage alone scores
   0.167, the same as a constant guess.
 - **No labels in public files:** the public package contains no test labels.
-- **Reference never sees labels:** it doesn't read hidden labels to train or
-  predict, and its message-passing edges are split from its supervision edges
-  each epoch.
+- **Reference never sees labels:** neither member reads the hidden labels to
+  train or predict. In both, a training pair is never a message edge in the
+  step where it is the target.
 
 When you build a solution:
 1. **Tune only on training data,** with your own validation split or CV. Never
@@ -257,10 +257,10 @@ package re-published.
 it with GraphSAGE. A team solution must now beat 0.798. See
 [rgcn_solution.md](rgcn_solution.md), including the training bug fixed while packaging it.
 
-1. **Improve `minor` (F1 0.54).** Use class weights, thresholds or a focal loss
-   tuned with CV.
-2. **Use edge severity.** Try relational GNNs (R-GCN) or per-relation
-   decoders.
+1. **Improve `minor` (F1 0.62 in the reference).** Use class weights,
+   thresholds or a focal loss tuned with CV.
+2. **Go further with edge severity.** Try per-relation decoders, attention over
+   relations (e.g. RGAT) or more layers.
 3. **Add the allowed features.** Use OnSIDES side-effect overlap (bleeding,
    QT, serotonin, liver) and FDA enzyme roles (inhibitor + substrate).
 4. **Try gradient boosting with graph features:** common neighbours, label
@@ -281,6 +281,8 @@ it with GraphSAGE. A team solution must now beat 0.798. See
 | Metric and procedure | ✅ macro-F1 + evaluator |
 | Simple reference with the preferred technology | ✅ GNN ensemble (GraphSAGE + R-GCN) 0.7979 |
 | Pure/Hybrid phases, Docker submission | ✅ spec §7 |
+
+Step-by-step submission: [SUBMISSION.md](SUBMISSION.md).
 
 Open items:
 1. **Registry licence:** confirm with MALMED / the Ministry of Health.

@@ -2,7 +2,7 @@
 
 A local Python pipeline mapping medicines from the North Macedonian registry to SIDER drugs, adverse effects, indications and reported frequencies. This project prepares and validates data; it does not train a model.
 
-> **Team members: start with [docs/TEAM_GUIDE.md](docs/TEAM_GUIDE.md).** It
+> **Team members: start with [docs/TEAM_GUIDE.md](docs/TEAM_GUIDE.md); to submit, follow [docs/SUBMISSION.md](docs/SUBMISSION.md).** The guide
 > covers setup, the apps, our severity challenge, the data split, the benchmark
 > (private macro-F1 0.7979) and the leakage rules.
 
