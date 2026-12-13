@@ -521,7 +521,7 @@ and `dct:rights`, the last holding the safety statement from Section 1.
 | --- | --- | --- | --- |
 | §2.2 | Task description, input/output format, at least one solved example | §1, §6 | ✅ |
 | §2.2 | Preferred technology and justification | §1, §8 | ✅ GNN |
-| §2.2 | Publicly available training dataset | [Public Drive folder](https://drive.google.com/drive/folders/1aWvtJsA3sMWnKuA-2YJvU_hDzWQyJgtV) (anyone with the link): `wbs-severity-v1-public.zip` (SHA-256 `7d992368…53686`) and `catalog.jsonld` | ✅ published 2026-12-13; anonymous download verified byte-identical |
+| §2.2 | Publicly available training dataset | [Public Drive folder](https://drive.google.com/drive/folders/1aWvtJsA3sMWnKuA-2YJvU_hDzWQyJgtV) (anyone with the link) and [GitHub release `challenge-data-v1`](https://github.com/miloshevski/wbs_challenge/releases/tag/challenge-data-v1): `wbs-severity-v1-public.zip` (SHA-256 `7d992368…53686`) and `catalog.jsonld` | ✅ published 2026-12-13 on both; anonymous downloads verified byte-identical |
 | §2.2 | Non-public test dataset | `hidden/test_labels.csv`, never packaged | ✅ |
 | §2.2 | DCAT-AP metadata: source, licence, description | §10, `catalog.jsonld` (publisher: Aleksandar Miloshevski; access URL: the public folder) | ⚠️ contact point, specification URL and registry licence still **open** |
 | §2.2 | Evaluation metric and procedure | §9, `scripts/evaluate_submission.py` | ✅ macro-F1 |
