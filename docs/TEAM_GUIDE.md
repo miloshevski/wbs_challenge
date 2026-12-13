@@ -178,6 +178,7 @@ Files in `data/challenge/v1/`:
 
 | Model | Private macro-F1 | F1 none / minor / moderate / major |
 | --- | --- | --- |
+| R-GCN team solution (Stefan's model; `scripts/rgcn_solution.py`, `Dockerfile.rgcn`; not the reference) | 0.7771 | 0.867 / 0.571 / 0.824 / 0.846 |
 | **GraphSAGE reference** (`scripts/gnn_reference.py`, `Dockerfile.reference`) | **0.7606** | 0.889 / 0.540 / 0.783 / 0.829 |
 | Logistic regression, ATC + neighbour label profiles | 0.598 | 0.75 / 0.26 / 0.69 / 0.69 |
 | Logistic regression, ATC only | 0.437 | 0.66 / 0.09 / 0.48 / 0.52 |
@@ -243,6 +244,10 @@ package re-published.
 
 ## 9. Ideas to beat the reference (for our solutions)
 
+**Already done:** Stefan's R-GCN uses severity-typed edges and ATC nodes. It scores 0.777 on the
+private test. See [rgcn_solution.md](rgcn_solution.md), including the training bug fixed while
+packaging it.
+
 1. **Improve `minor` (F1 0.54).** Use class weights, thresholds or a focal loss
    tuned with CV.
 2. **Use edge severity.** Try relational GNNs (R-GCN) or per-relation
@@ -286,6 +291,7 @@ make gnn-ui               # Codex GNN app (8766)
 make challenge-data       # rebuild release v1 (organiser; needs DDInter data)
 make challenge-baselines  # score baselines
 make challenge-gnn        # train/score the reference (needs PyTorch)
+make challenge-rgcn       # train/score the team R-GCN solution
 .venv/bin/python -m scripts.build_dcat_catalog --version v1        # DCAT-AP metadata
 .venv/bin/python -m scripts.package_public_release --version v1    # public ZIP
 ```

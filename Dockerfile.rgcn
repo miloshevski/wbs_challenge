@@ -1,0 +1,22 @@
+# Team solution container (Stefan's R-GCN, scripts/rgcn_solution.py) for the interaction-severity challenge.
+#
+# Build (needs network for packages):
+#   docker build -f Dockerfile.rgcn -t wbs-severity-rgcn .
+# Run offline on the public release; predictions go to /output:
+#   docker run --rm --network none --cpus 1 --memory 2g \
+#     -v "$PWD/data/challenge/v1/public:/data:ro" -v "$PWD/out:/output" wbs-severity-rgcn
+FROM python:3.14.10-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 OMP_NUM_THREADS=1
+RUN pip install --no-cache-dir numpy==2.5.5 pandas==3.1.2 \
+ && pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.15.0+cpu
+
+WORKDIR /app
+COPY scripts/rgcn_solution.py scripts/gnn_container.py scripts/gnn_reference.py scripts/challenge_baselines.py \
+     scripts/evaluate_submission.py scripts/risk_model.py scripts/
+
+RUN useradd --create-home --uid 10001 solver && mkdir -p /output && chown solver /output
+USER solver
+
+ENTRYPOINT ["python", "-m", "scripts.rgcn_solution"]
+CMD ["--data", "/data", "--output", "/output/predictions.jsonl"]

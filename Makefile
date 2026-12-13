@@ -1,6 +1,6 @@
 PYTHON ?= .venv/bin/python
 
-.PHONY: help pipeline build validate report test preview check-sources data-bundle split-bundle import-data clinicaltrials graph validate-graph serve onsides risk challenge-data challenge-baselines challenge-gnn
+.PHONY: help pipeline build validate report test preview check-sources data-bundle split-bundle import-data clinicaltrials graph validate-graph serve onsides risk challenge-data challenge-baselines challenge-gnn challenge-rgcn
 
 help:
 	@echo "make pipeline       Build, validate, and report"
@@ -17,6 +17,7 @@ help:
 	@echo "make challenge-data Build the severity challenge release and leakage audit"
 	@echo "make challenge-baselines Score fixed baselines with the challenge evaluator"
 	@echo "make challenge-gnn  Train and score the GraphSAGE reference (needs requirements-gnn.txt)"
+	@echo "make challenge-rgcn Train and score the team R-GCN solution (needs requirements-gnn.txt)"
 	@echo "make serve          Start the local web explorer on http://127.0.0.1:8765/"
 
 pipeline:
@@ -81,6 +82,9 @@ challenge-baselines:
 
 challenge-gnn:
 	$(PYTHON) -m scripts.gnn_reference
+
+challenge-rgcn:
+	$(PYTHON) -m scripts.rgcn_solution
 
 .PHONY: gnn-ui
 GNN_PORT ?= 8766

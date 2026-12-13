@@ -190,6 +190,8 @@ The challenge submitted under the course rules is specified in
 - **Reference solution:** the GraphSAGE in `scripts/gnn_reference.py`, packaged as
   `Dockerfile.reference`. Its private macro-F1 is 0.761.
 - **Severity page:** `/gnn.html` in `make serve`.
+- **Team solution:** Stefan's R-GCN in `scripts/rgcn_solution.py`, with `Dockerfile.rgcn` and
+  `make challenge-rgcn`. Its private macro-F1 is 0.777; see [docs/rgcn_solution.md](docs/rgcn_solution.md).
 
 ## Alternative GNN pipeline (not the challenge reference)
 
