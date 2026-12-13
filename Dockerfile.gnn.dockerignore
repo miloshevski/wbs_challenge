@@ -1,0 +1,7 @@
+# Send only the inference/training source and dependency lock to the builder.
+**
+!Dockerfile.gnn
+!requirements-gnn.lock.txt
+!scripts/
+!scripts/gnn_dataset.py
+!scripts/gnn_severity.py

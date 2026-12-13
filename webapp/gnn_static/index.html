@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Medicine Pair · Codex GNN</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar"><a href="/" class="brand"><span class="brand-mark" aria-hidden="true">↔</span> Medicine Pair</a><span class="pill">CODEX · GRAPHSAGE</span></header>
+  <main>
+    <section class="intro"><div><p class="eyebrow">MEDICINE INTERACTION EXPLORER</p><h1>Two medicines.<br>One model estimate.</h1><p class="lede">Explore how a graph neural network predicts the source-reported interaction severity between active ingredients.</p></div><div class="model-card"><span class="status-dot" aria-hidden="true"></span><span id="model-status" role="status">Loading trained model…</span></div></section>
+    <div id="load-error" class="error" role="alert" hidden><span id="load-message"></span> <button id="retry" type="button">Try again</button></div>
+    <form id="pair-form">
+      <div class="section-heading"><h2>Select your medicines</h2><span id="catalog-count">Loading medicine list…</span></div>
+      <div class="pair-grid">
+        <section class="medicine-card" aria-labelledby="heading-a"><div class="card-heading"><span class="number">01</span><h3 id="heading-a">First medicine</h3></div><label for="search-a">Search name, ingredient or ATC code</label><input id="search-a" type="search" placeholder="Aspirin / аспирин / парацетамол" autocomplete="off" disabled><label class="list-label" for="medicine-a">Choose a registry product <span id="count-a"></span></label><select id="medicine-a" size="5" required disabled aria-describedby="detail-a"><option value="">Loading…</option></select><div id="detail-a" class="selection-detail">Select a medicine to see its active ingredient.</div></section>
+        <button id="swap" class="swap" type="button" aria-label="Swap the selected medicines" disabled>⇄</button>
+        <section class="medicine-card" aria-labelledby="heading-b"><div class="card-heading"><span class="number">02</span><h3 id="heading-b">Second medicine</h3></div><label for="search-b">Search name, ingredient or ATC code</label><input id="search-b" type="search" placeholder="Ibuprofen / ибупрофен" autocomplete="off" disabled><label class="list-label" for="medicine-b">Choose a registry product <span id="count-b"></span></label><select id="medicine-b" size="5" required disabled aria-describedby="detail-b"><option value="">Loading…</option></select><div id="detail-b" class="selection-detail">Select a medicine to see its active ingredient.</div></section>
+      </div>
+      <div class="action-row"><p id="selection-note">Every ingredient in the first medicine is assessed against every ingredient in the second.</p><button id="predict" type="submit" disabled>Assess medicines <span aria-hidden="true">↗</span></button></div>
+    </form>
+    <p id="request-error" class="error" role="alert" hidden></p>
+    <section id="result" class="result" aria-labelledby="result-heading" aria-live="polite" hidden><div class="result-summary"><p class="eyebrow">MODEL PREDICTION</p><h2 id="result-heading"></h2><p id="result-pair"></p><p id="result-description"></p><span class="result-tag">Research estimate</span></div><div class="scores"><h3>Class scores</h3><p id="score-note">Scores for the ingredient pair driving the highest severity.</p><div id="score-bars"></div><small>These scores are not calibrated probabilities of harm.</small></div><div id="ingredient-pairs" class="ingredient-pairs"></div></section>
+    <section id="source-panel" class="evidence-panel" aria-labelledby="source-heading" hidden><p class="eyebrow">SOURCE EVIDENCE · SEPARATE FROM THE MODEL</p><h2 id="source-heading">What the local DDInter records report</h2><p class="panel-intro">Ingredient-level source records. Model scores do not change these grades. Protected benchmark pairs stay withheld.</p><div id="source-records"></div></section>
+    <section id="coverage-panel" class="coverage-panel" aria-labelledby="coverage-heading" hidden><p class="eyebrow">MISSING COVERAGE & MAPPING LIMITS</p><h2 id="coverage-heading">What could and could not be assessed</h2><div id="coverage-content"></div></section>
+    <section class="embedding-panel" aria-labelledby="embedding-heading">
+      <div class="graph-header"><div><p class="eyebrow">THE LEARNED VECTOR SPACE</p><h2 id="embedding-heading">Ingredient embeddings in 3D</h2></div><span id="embedding-method">Loading 64D vectors…</span></div>
+      <p class="panel-intro">Actual learned ingredient vectors, projected onto three PCA axes. Rotate the space to explore depth. Nearby points are not necessarily interacting medicines.</p>
+      <div class="embedding-toolbar"><label for="embedding-encoder">Trained encoder</label><select id="embedding-encoder"><option>Loading…</option></select><label for="embedding-search">Find an ingredient</label><input id="embedding-search" type="search" placeholder="Ibuprofen / ибупрофен"><select id="embedding-pick" aria-label="Inspect an ingredient embedding"><option>Loading…</option></select></div>
+      <p id="embedding-status" role="status">Loading learned ingredient vectors…</p><button id="embedding-retry" type="button" hidden>Retry loading embeddings</button>
+      <div class="embedding-layout"><div class="embedding-stage"><canvas id="embedding-canvas" tabindex="0" role="img" aria-label="Interactive 3D PCA projection of learned ingredient embeddings" aria-describedby="embedding-help"></canvas><div class="embedding-controls"><button id="embedding-left" type="button" aria-label="Rotate 3D left">←</button><button id="embedding-right" type="button" aria-label="Rotate 3D right">→</button><button id="embedding-up" type="button" aria-label="Rotate 3D up">↑</button><button id="embedding-down" type="button" aria-label="Rotate 3D down">↓</button><button id="embedding-zoom-out" type="button" aria-label="Zoom out 3D">−</button><button id="embedding-zoom-in" type="button" aria-label="Zoom in 3D">+</button><button id="embedding-reset" type="button">Reset 3D view</button></div></div><aside class="embedding-inspector"><h3>Inspect a vector</h3><div id="embedding-detail">Choose an ingredient to see its details.</div><h4>Nearest in the original 64D space</h4><ol id="embedding-nearest-list"></ol><label class="embedding-toggle"><input id="embedding-neighbors" type="checkbox" checked> Draw these neighbor links</label><p>Distances are Euclidean in the selected encoder’s original space. These links are similarity links, not documented interactions.</p></aside></div>
+      <p id="embedding-help">Drag to rotate · Shift-drag to pan · Scroll or + / − to zoom · Arrow keys to rotate · 0 to reset. Use the ingredient selector as a keyboard alternative to clicking points.</p>
+      <p id="embedding-selection">Select medicines above to highlight their ingredients here.</p><div class="embedding-selection-key"><span>◯ Orange: first medicine</span><span>◯ Cyan: second medicine</span><span>◯ Purple: shared ingredient</span></div>
+      <p class="panel-intro">Point colors indicate the first ATC group. PCA retains only part of the original geometry; apparent clusters depend on the projection and selected encoder.</p><div id="embedding-legend"></div>
+    </section>
+    <section class="graph-panel" aria-labelledby="graph-heading">
+      <div class="graph-header"><div><p class="eyebrow">THE MODEL’S TRAINING GRAPH</p><h2 id="graph-heading">Ingredient neighborhood</h2></div><div class="graph-controls"><button type="button" id="zoom-out" aria-label="Zoom out">−</button><button type="button" id="zoom-reset">Fit view</button><button type="button" id="zoom-in" aria-label="Zoom in">+</button></div></div>
+      <div class="graph-navigation"><button type="button" id="graph-back" disabled>← Back</button><button type="button" id="graph-home">Selected medicines</button><span id="graph-location">Selected medicines</span><label for="neighbor-limit">Neighbors</label><select id="neighbor-limit"><option value="10">10</option><option value="25">25</option><option value="50">50</option></select></div>
+      <p id="graph-help">Drag the canvas to pan. Scroll to zoom. Select a node, then explore its neighbors. Keyboard: arrow keys to pan, + / − to zoom, 0 to fit.</p>
+      <p id="graph-status" role="status">Select a medicine to explore its ingredient and training neighbors.</p>
+      <svg id="network" viewBox="0 0 1000 520" tabindex="0" aria-describedby="graph-help" role="group" aria-label="Selected medicine ingredients and graded training neighbors"></svg>
+      <div class="graph-legend"><span>▣ Registry product</span><span>● Model ingredient</span><span>○ Unresolved ingredient</span><span>— Graded training edge</span><span>┄ Selected pair to predict</span></div>
+      <button type="button" id="explore-node" disabled>Explore selected ingredient</button>
+      <p id="graph-detail" aria-live="polite">The graph uses the frozen model’s training edges, with at most ten neighboring ingredients.</p>
+    </section>
+    <aside class="research-note"><span aria-hidden="true">ⓘ</span><div><strong>For research and exploration.</strong><p>This is a model prediction, not a source-confirmed interaction or clinical advice. “None documented” means no record in the reference source; it does not mean a combination is safe. Do not use these results for prescribing or other patient decisions.</p></div></aside>
+    <footer><span>North Macedonia medicines register · DDInter severity classes</span><span id="model-id">Local, offline inference</span></footer>
+  </main>
+</body>
+</html>

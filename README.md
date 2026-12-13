@@ -172,3 +172,15 @@ Upload the parts and `.parts.json` manifest and update the shared links/version 
 Commit code, tests, documentation, dependency files and `config/ingredient_aliases.json`. Datasets, previews, SQLite, caches, reports and `.venv/` are excluded by `.gitignore`. A fresh clone requires the source files above before running the pipeline.
 
 SIDER associations are drug-level label evidence. Product formulation and strength equivalence have not been validated. Uncertain mappings and unusable frequencies are not silently accepted, and missing frequencies are not zero-risk labels. No private evaluation dataset or model is included.
+
+## Independent GNN challenge solution
+
+The CPU GraphSAGE severity reference, audited challenge snapshot builder,
+ATC baseline and offline submission CLI are documented in
+[docs/gnn_solution.md](docs/gnn_solution.md). Install its optional
+`requirements-gnn.txt` separately from the existing data pipeline.
+
+To try the trained Codex GNN interactively, run `make gnn-ui` in its independent
+worktree and open <http://127.0.0.1:8766/>. Select two medicines to see the predicted
+severity and model class scores. The snapshot and trained checkpoint must exist;
+see the GNN instructions above for setup.

@@ -20,3 +20,7 @@ __pycache__/
 *.sqlite-shm
 *.db
 *.log
+
+# Local GNN weights
+*.pt
+*.pth
