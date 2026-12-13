@@ -53,6 +53,16 @@ class MedicationGraphRules(unittest.TestCase):
         self.assertEqual(infer_route('таблета', 'D10BA01'), 'systemic')
         self.assertEqual(infer_route('назален спреј, суспензија', 'R01AD12'), 'nasal')
 
+    def test_oral_powders_and_granules_are_systemic(self):
+        for form in ('шумлив прашок', 'прашок', 'шумливи гранули', 'гастрорезистентни гранули со продолжено ослободување',
+                     'гранули со продолжено ослободување', 'интестинален гел'):
+            self.assertEqual(infer_route(form, 'N02BE51'), 'systemic', form)
+        for form in ('раствор за перитонеална дијализа', 'медицински гас, компримиран', 'спреј',
+                     'прашок за концентрат за раствор за хемодијализа', 'раствор за интраартикуларна употреба',
+                     'интраутерин инсерт'):
+            self.assertEqual(infer_route(form, 'B05DB'), 'unknown', form)
+        self.assertEqual(infer_route('прашок за кожа', 'D06AX'), 'topical')
+
     def test_lookup_checks_every_component_pair_in_either_order(self):
         with sqlite3.connect(':memory:') as db:
             db.executescript('''

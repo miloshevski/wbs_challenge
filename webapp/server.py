@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from webapp.kg import DEFAULT_DB, DEFAULT_GRAPH_DIR, GraphIndex, MedicationStore
+from webapp.kg import DEFAULT_DB, DEFAULT_GRAPH_DIR, DEFAULT_RISK_DB, DEFAULT_RISK_SUMMARY, GraphIndex, MedicationStore, ROOT
 
 STATIC_DIR = Path(__file__).resolve().parent / 'static'
 MAX_BODY = 64 * 1024
@@ -42,9 +42,31 @@ def _list(params, name):
     return values
 
 
+DEFAULT_CHALLENGE_DIR = ROOT / 'data/challenge/v1'
+
+
 class App:
-    def __init__(self, store):
+    def __init__(self, store, gnn=None, gnn_reason='Model predictions are not configured.'):
         self.store = store
+        self.gnn = gnn
+        self.gnn_reason = gnn_reason
+
+    def route_gnn(self, action, params):
+        if action == 'status':
+            return self.gnn.status() if self.gnn else {'available': False, 'reason': self.gnn_reason}
+        if self.gnn is None:
+            raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, self.gnn_reason)
+        if action == 'brands':
+            return self.gnn.search((params.get('q') or [''])[0], _ints((params.get('limit') or [None])[0], 20, 1, 100))
+        if action == 'predict':
+            first, second = (params.get('a') or [''])[0], (params.get('b') or [''])[0]
+            if not first or not second:
+                raise ApiError(HTTPStatus.BAD_REQUEST, 'Provide two brand IDs as ?a=MKROW…&b=MKROW…')
+            try:
+                return self.gnn.predict(first, second)
+            except KeyError as error:
+                raise ApiError(HTTPStatus.NOT_FOUND, str(error.args[0])) from error
+        raise ApiError(HTTPStatus.NOT_FOUND, 'Not found')
 
     def route(self, method, path, params, body):
         parts = [unquote(part) for part in path.strip('/').split('/')]
@@ -52,6 +74,8 @@ class App:
             raise ApiError(HTTPStatus.NOT_FOUND, 'Not found')
         parts = parts[1:]
         first = parts[0] if parts else ''
+        if method == 'GET' and first == 'gnn' and len(parts) == 2:
+            return self.route_gnn(parts[1], params)
         if method == 'GET' and first == 'health':
             return self.store.summary()
         if method == 'GET' and first == 'search':
@@ -158,9 +182,13 @@ class Handler(BaseHTTPRequestHandler):
         self._handle('POST')
 
 
-def build_app(db_path=DEFAULT_DB, graph_dir=DEFAULT_GRAPH_DIR, verify=True):
+def build_app(db_path=DEFAULT_DB, graph_dir=DEFAULT_GRAPH_DIR, verify=True, risk_db=DEFAULT_RISK_DB,
+              risk_summary=DEFAULT_RISK_SUMMARY, challenge_dir=DEFAULT_CHALLENGE_DIR, reports_dir=ROOT / 'reports'):
     graph = GraphIndex(graph_dir, verify=verify)
-    return App(MedicationStore(db_path, graph))
+    store = MedicationStore(db_path, graph, risk_db_path=risk_db, risk_summary_path=risk_summary)
+    from webapp.gnn import load_predictor
+    gnn, reason = load_predictor(challenge_dir, reports_dir)
+    return App(store, gnn, reason or '')
 
 
 def main():
@@ -170,9 +198,22 @@ def main():
     parser.add_argument('--db', default=str(DEFAULT_DB))
     parser.add_argument('--graph-dir', default=str(DEFAULT_GRAPH_DIR))
     parser.add_argument('--skip-checksums', action='store_true', help='Skip graph export checksum verification')
+    parser.add_argument('--data-root', help='Project root holding data/ and reports/ (default: this checkout); '
+                                            'overrides the default --db, --graph-dir, risk and challenge paths')
+    parser.add_argument('--challenge-dir', help='Challenge release directory with public/ and reference/')
     args = parser.parse_args()
     started = time.time()
-    Handler.app = build_app(args.db, args.graph_dir, verify=not args.skip_checksums)
+    root = Path(args.data_root) if args.data_root else ROOT
+    db = args.db if args.db != str(DEFAULT_DB) or not args.data_root else root / 'data/intermediate/medication_kg.sqlite'
+    graph_dir = (args.graph_dir if args.graph_dir != str(DEFAULT_GRAPH_DIR) or not args.data_root
+                 else root / 'data/processed/knowledge_graph')
+    Handler.app = build_app(db, graph_dir, verify=not args.skip_checksums,
+                            risk_db=root / 'data/intermediate/interaction_risk.sqlite',
+                            risk_summary=root / 'reports/interaction_risk_summary.json',
+                            challenge_dir=Path(args.challenge_dir) if args.challenge_dir else root / 'data/challenge/v1',
+                            reports_dir=root / 'reports')
+    if Handler.app.gnn is None:
+        print(f'GNN predictions disabled: {Handler.app.gnn_reason}')
     graph = Handler.app.store.graph
     print(f'Loaded {len(graph.nodes):,} nodes and {len(graph.edges):,} edges in {time.time() - started:.1f}s')
     server = ThreadingHTTPServer((args.host, args.port), Handler)

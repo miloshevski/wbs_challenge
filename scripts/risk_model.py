@@ -103,3 +103,49 @@ def assign_folds(keys, folds=5, seed=13):
     rng = np.random.default_rng(seed)
     order = rng.permutation(len(keys))
     return {keys[index]: int(position % folds) for position, index in enumerate(order)}
+
+
+class SoftmaxModel:
+    """Multinomial logistic regression (L2, class-balanced) fitted with full-batch Adam on standardised features."""
+
+    def __init__(self, l2=1e-3, epochs=500, learning_rate=0.05, balanced=True, seed=0):
+        self.l2, self.epochs, self.learning_rate, self.balanced, self.seed = l2, epochs, learning_rate, balanced, seed
+
+    def fit(self, x, y, n_classes):
+        x = np.asarray(x, dtype=float)
+        y = np.asarray(y, dtype=int)
+        self.scaler = Standardizer().fit(x)
+        design = self.scaler.transform(x)
+        counts = np.bincount(y, minlength=n_classes).astype(float)
+        weights = (len(y) / (n_classes * np.maximum(counts, 1)))[y] if self.balanced else np.ones(len(y))
+        weights = weights / weights.sum()
+        onehot = np.eye(n_classes)[y]
+        rng = np.random.default_rng(self.seed)
+        self.coef_ = rng.normal(scale=0.01, size=(design.shape[1], n_classes))
+        self.intercept_ = np.zeros(n_classes)
+        params = [self.coef_, self.intercept_]
+        moments = [[np.zeros_like(p), np.zeros_like(p)] for p in params]
+        beta1, beta2, eps = 0.9, 0.999, 1e-8
+        for step in range(1, self.epochs + 1):
+            probs = self._softmax(design @ self.coef_ + self.intercept_)
+            residual = (probs - onehot) * weights[:, None]
+            grads = [design.T @ residual + self.l2 * self.coef_, residual.sum(axis=0)]
+            for param, grad, moment in zip(params, grads, moments):
+                moment[0] = beta1 * moment[0] + (1 - beta1) * grad
+                moment[1] = beta2 * moment[1] + (1 - beta2) * grad ** 2
+                m_hat = moment[0] / (1 - beta1 ** step)
+                v_hat = moment[1] / (1 - beta2 ** step)
+                param -= self.learning_rate * m_hat / (np.sqrt(v_hat) + eps)
+        return self
+
+    @staticmethod
+    def _softmax(z):
+        z = z - z.max(axis=1, keepdims=True)
+        e = np.exp(z)
+        return e / e.sum(axis=1, keepdims=True)
+
+    def predict_proba(self, x):
+        return self._softmax(self.scaler.transform(np.asarray(x, dtype=float)) @ self.coef_ + self.intercept_)
+
+    def predict(self, x):
+        return self.predict_proba(x).argmax(axis=1)

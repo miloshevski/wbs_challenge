@@ -173,7 +173,25 @@ Commit code, tests, documentation, dependency files and `config/ingredient_alias
 
 SIDER associations are drug-level label evidence. Product formulation and strength equivalence have not been validated. Uncertain mappings and unusable frequencies are not silently accepted, and missing frequencies are not zero-risk labels. No private evaluation dataset or model is included.
 
-## Independent GNN challenge solution
+## Interaction-severity challenge (official)
+
+The challenge submitted under the course rules is specified in
+[docs/challenge_spec.md](docs/challenge_spec.md):
+
+- **Release v1:** `make challenge-data` builds it, with a leakage audit.
+- **Public data:** [GitHub release `challenge-data-v1`](https://github.com/miloshevski/wbs_challenge/releases/tag/challenge-data-v1)
+  and a [public Drive folder](https://drive.google.com/drive/folders/1aWvtJsA3sMWnKuA-2YJvU_hDzWQyJgtV),
+  with DCAT-AP metadata (`scripts/build_dcat_catalog.py`).
+- **Scoring:** `scripts/evaluate_submission.py`.
+- **Reference solution:** the GraphSAGE in `scripts/gnn_reference.py`, packaged as
+  `Dockerfile.reference`. Its private macro-F1 is 0.761.
+- **Severity page:** `/gnn.html` in `make serve`.
+
+## Alternative GNN pipeline (not the challenge reference)
+
+The pipeline below was developed independently. Its own split contains the
+coverage shortcut described in `docs/review_codex_gnn_main.md`, so its scores
+are not comparable with the official reference.
 
 The CPU GraphSAGE severity reference, audited challenge snapshot builder,
 ATC baseline and offline submission CLI are documented in

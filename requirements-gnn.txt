@@ -1,3 +1,6 @@
-# Install CPU wheels using the command in docs/gnn_solution.md.
+# Optional GNN dependencies (CPU only). Install with:
+#   .venv/bin/pip install -r requirements-gnn.txt --index-url https://download.pytorch.org/whl/cpu
+# The official challenge reference (scripts/gnn_reference.py, Dockerfile.reference) is verified with torch
+# 2.15.0+cpu. The alternative pipeline in docs/gnn_solution.md records exact versions in requirements-gnn.lock.txt.
 numpy>=2.2,<3
 torch>=2.6,<3

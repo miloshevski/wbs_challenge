@@ -83,6 +83,11 @@ def infer_route(form, atc):
         route = 'topical'
     if route is None and any(word in text for word in ('таблет', 'капсул', 'перорал', 'сируп', 'инјек', 'инфуз', 'парентерал', 'имплант', 'сублингвал')):
         route = 'systemic'
+    # Oral/enteral solid forms without an explicit route word: granules (incl. gastro-resistant, effervescent,
+    # prolonged-release), effervescent powders, a bare "powder" (e.g. cold/flu sachets) and intestinal gel.
+    # Dialysis, irrigation, intra-articular, spray, gas and intrauterine forms deliberately stay 'unknown'.
+    if route is None and (any(word in text for word in ('гранул', 'шумлив', 'интестинал')) or text.strip() == 'прашок'):
+        route = 'systemic'
     atc_route = 'ophthalmic' if atc.startswith('S01') else 'otic' if atc.startswith('S02') else None
     if atc_route and route and route != atc_route:
         return 'route_conflict_requires_review'
