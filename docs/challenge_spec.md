@@ -276,6 +276,32 @@ challenge therefore runs as an **offline code competition**:
 - **LLMs.** They may be used offline only, and only with models whose weights
   ship in the container. Their outputs are subject to the same no-lookup rule.
 
+### 7.1 Container interface (course rules §2.4)
+
+Every solution, including the reference, is a Docker image that reads the
+inputs and writes predictions:
+
+| Item | Contract |
+| --- | --- |
+| Inputs | The public release, mounted **read-only** at `/data` (`registry.csv`, `brand_to_drug.csv`, `drugs.csv`, `train.csv`, `test_input.jsonl`). For evaluation, the organisers mount the same files; the hidden labels are never mounted. |
+| Output | `/output/predictions.jsonl`, one `{"pair_id", "severity"}` object per input pair (Section 6.3). |
+| Command | The image's default entrypoint, with no arguments, must produce the output. |
+| Run | `docker run --rm --network none --cpus 2 --memory 8g -v <public>:/data:ro -v <out>:/output <image>`, 60 minutes wall time. |
+| Scoring | `scripts/evaluate_submission.py /output/predictions.jsonl` (Section 9). |
+
+### 7.2 Phases (course rules §2.3)
+
+| Phase | Allowed technologies per solution | Notes |
+| --- | --- | --- |
+| **Pure AI** | Exactly **one** of: knowledge graphs, large language models, traditional machine learning, deep neural networks, graph neural networks, information retrieval | The approved optional resources in Section 2 are *data*, not technologies, and may be used in either phase. |
+| **Hybrid AI** | **Two or more** of the technologies above, combined | Examples: knowledge-graph features + GNN; retrieval over side-effect profiles + ML classifier. |
+
+The reference solution (Section 8) is a Pure AI solution using the preferred
+technology, graph neural networks. It does not take part in the ranking. A
+team's normalised score is `max(0, min(1, (s − b)/(m − b)))`, where `b` is the
+reference's private macro-F1. If no solution beats `b`, every team scores 0 on
+this challenge.
+
 ---
 
 ## 8. Reference solution (preferred technology)
@@ -304,6 +330,18 @@ A deliberately small model that other teams should be able to beat:
   (`requirements-gnn.txt`, optional; the rest of the project does not need
   it). Runs are deterministic: a rerun gives a byte-identical submission in
   about 15 seconds.
+- **Container:** `Dockerfile.reference` (Python 3.14.10, numpy 2.5.5, pandas
+  3.1.2, CPU torch 2.15.0, non-root). The entrypoint is
+  `scripts/gnn_container.py`; it trains the fixed ensemble from `/data` at
+  start-up, so no weights ship in the image. Verified offline with
+  `--network none --cpus 1 --memory 2g`: 13.6 s, predictions byte-identical
+  to the reference run, private macro-F1 0.7606.
+
+  ```bash
+  docker build -f Dockerfile.reference -t wbs-severity-reference .
+  docker run --rm --network none -v "$PWD/data/challenge/v1/public:/data:ro" \
+    -v "$PWD/out:/output" wbs-severity-reference
+  ```
 
 ### Reference result (release v1)
 
@@ -407,7 +445,35 @@ win.
 
 ---
 
-## 10. DCAT-AP metadata (draft)
+## 10. DCAT-AP metadata
+
+Generated, not hand-written: `scripts/build_dcat_catalog.py` writes
+`public/catalog.jsonld` (DCAT-AP 3, JSON-LD) from the release manifest. It
+ships inside the public package (`scripts/package_public_release.py`). The v1
+catalogue parses as RDF (169 triples). It contains:
+- 3 datasets;
+- 6 public distributions, each with byte size and SHA-256 checksum;
+- licence, access-rights, theme, spatial and language authority URIs;
+- provenance and the safety statement.
+
+**Values only the organisers can supply are never invented.** They are passed
+as options and reported as open items until set; `--strict` fails while any
+remain:
+
+| Option | Fills | Status |
+| --- | --- | --- |
+| `--publisher` | `dct:publisher` | **open**: team name |
+| `--contact` | `dcat:contactPoint` (vCard e-mail) | **open** |
+| `--base-url` | `dcat:accessURL` / `dcat:downloadURL` of each file | **open**: set once the package is uploaded |
+| `--spec-url` | `dct:conformsTo` | **open**: public URL of this specification |
+| `--registry-license` | registry `dct:license` | **open**: awaiting the register publisher |
+| `--landing-page` | `dcat:landingPage` | optional |
+
+```bash
+.venv/bin/python -m scripts.build_dcat_catalog --version v1 --strict \
+  --publisher "…" --contact team@… --base-url https://…/v1/ --spec-url https://…/challenge_spec.md
+.venv/bin/python -m scripts.package_public_release --version v1   # -> dist/wbs-severity-v1-public.zip
+```
 
 Three `dcat:Dataset` records are published in one `dcat:Catalog`.
 
@@ -449,9 +515,31 @@ and `dct:rights`, the last holding the safety statement from Section 1.
 | Reference too strong or too weak | Fixed configuration | Report baselines; do not tune on test |
 | Combination and non-systemic products | Excluded in v1 | Extend in v2 with an aggregation rule |
 
-## 12. Next implementation steps on this branch
+## 12. Compliance with the course rules (ВБС 26/27 Правилник §2.2–2.4)
+
+| Rule | Requirement | Where | Status |
+| --- | --- | --- | --- |
+| §2.2 | Task description, input/output format, at least one solved example | §1, §6 | ✅ |
+| §2.2 | Preferred technology and justification | §1, §8 | ✅ GNN |
+| §2.2 | Publicly available training dataset | `dist/wbs-severity-v1-public.zip` | ⚠️ packaged; **upload and link pending** |
+| §2.2 | Non-public test dataset | `hidden/test_labels.csv`, never packaged | ✅ |
+| §2.2 | DCAT-AP metadata: source, licence, description | §10, `catalog.jsonld` | ⚠️ generated; publisher, contact, URLs and registry licence **open** |
+| §2.2 | Evaluation metric and procedure | §9, `scripts/evaluate_submission.py` | ✅ macro-F1 |
+| §2.2 | Simple reference solution with the preferred technology | §8, `scripts/gnn_reference.py` | ✅ private macro-F1 0.761 |
+| §2.3 | Pure AI / Hybrid AI phases | §7.2 | ✅ |
+| §2.4 | Solutions as Docker containers reading inputs and writing predictions | §7.1, `Dockerfile.reference` | ✅ built and run offline |
+| §2.4 | Evaluation on the hidden test set with the predefined metric | §7.1, §9 | ✅ |
+
+## 13. Next steps
 
 1. ~~`scripts/build_challenge_dataset.py`~~: done (release v1).
 2. ~~`scripts/evaluate_submission.py`~~ and ~~baselines~~: done.
 3. ~~Reference GraphSAGE and baselines~~: done.
-4. DCAT-AP catalogue in JSON-LD, generated from the release manifest.
+4. ~~DCAT-AP catalogue~~, ~~public package~~, ~~reference container~~: done.
+5. Upload the public package and regenerate the catalogue with
+   `--base-url`, `--publisher`, `--contact`, `--spec-url`; then rebuild the
+   package.
+6. Confirm the registry licence and pass `--registry-license`.
+7. Agree one specification and reference on `main`. `main` currently has the
+   v0.1 draft and the Codex pipeline, whose split has the coverage shortcut
+   (`docs/review_codex_gnn_main.md`).
