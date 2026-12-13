@@ -43,12 +43,18 @@ def uri(value):
     return {'@id': value}
 
 
-def distribution(name, info, base_url, license_uri, rights):
+def distribution(name, info, base_url, license_uri, rights, package_url=None):
     _, title, description, fmt = FILES.get(name, (None, name, name, 'CSV'))
-    target = (base_url.rstrip('/') + '/' + name) if base_url else name
+    if base_url:  # each file individually downloadable
+        target = base_url.rstrip('/') + '/' + name
+        links = {'dcat:accessURL': uri(target), 'dcat:downloadURL': uri(target)}
+    elif package_url:  # file is reached through the published release package
+        links = {'dcat:accessURL': uri(package_url)}
+        description = f'{description} File {name} inside the release package (ZIP); checksum below is for the file itself.'
+    else:
+        links = {'dcat:accessURL': uri(name)}
     item = {
-        '@type': 'dcat:Distribution', 'dct:title': literal(title), 'dct:description': literal(description),
-        'dcat:accessURL': uri(target), 'dcat:downloadURL': uri(target),
+        '@type': 'dcat:Distribution', 'dct:title': literal(title), 'dct:description': literal(description), **links,
         'dct:format': uri(EU + 'file-type/' + fmt),
         'dcat:byteSize': {'@value': str(info['bytes']), '@type': 'xsd:nonNegativeInteger'},
         'spdx:checksum': {'@type': 'spdx:Checksum', 'spdx:algorithm': uri('http://spdx.org/rdf/terms#checksumAlgorithm_sha256'),
@@ -62,7 +68,8 @@ def distribution(name, info, base_url, license_uri, rights):
     return item
 
 
-def build(manifest, base_url=None, publisher=None, contact=None, registry_license=None, landing_page=None, spec_url=None):
+def build(manifest, base_url=None, publisher=None, contact=None, registry_license=None, landing_page=None, spec_url=None,
+          package_url=None):
     issued = manifest['generated_at'][:10]
     files = {Path(path).name: info for path, info in manifest['files'].items() if info['access'] == 'public'}
     hidden = {Path(path).name: info for path, info in manifest['files'].items() if info['access'] == 'hidden'}
@@ -99,7 +106,7 @@ def build(manifest, base_url=None, publisher=None, contact=None, registry_licens
             'Supplied register snapshot (row-position MKROW identifiers, not online register IDs); ingredients mapped by '
             'complete names and documented synonyms without fuzzy matching or salt stripping.')},
         'dct:accessRights': uri(EU + 'access-right/PUBLIC'),
-        'dcat:distribution': [distribution(n, files[n], base_url, registry_license, registry_rights)
+        'dcat:distribution': [distribution(n, files[n], base_url, registry_license, registry_rights, package_url)
                               for n in ('registry.csv', 'brand_to_drug.csv') if n in files],
     }
     if registry_license:
@@ -122,7 +129,7 @@ def build(manifest, base_url=None, publisher=None, contact=None, registry_licens
             'from undocumented pairs of listing-complete drugs; stratified transductive 80/20 split with seed '
             f"{manifest['config']['seed']} and leakage audit.")},
         'dct:accessRights': uri(EU + 'access-right/PUBLIC'), **conforms,
-        'dcat:distribution': [distribution(n, files[n], base_url, CC_BY_NC_SA, label_rights)
+        'dcat:distribution': [distribution(n, files[n], base_url, CC_BY_NC_SA, label_rights, package_url)
                               for n in ('drugs.csv', 'train.csv', 'test_input.jsonl', 'sample_submission.jsonl') if n in files],
     }
     test = {
@@ -186,7 +193,7 @@ def validate(catalog):
             if 'dcat:accessURL' not in dist:
                 errors.append(f'{name}: distribution missing mandatory dcat:accessURL')
             elif public and not dist['dcat:accessURL']['@id'].startswith(('http://', 'https://')):
-                open_items.append(f"{name}: {dist['dcat:accessURL']['@id']} has no public download URL yet (--base-url)")
+                open_items.append(f"{name}: {dist['dcat:accessURL']['@id']} has no public download URL yet (--base-url or --package-url)")
         if public and not dataset.get('dcat:distribution'):
             errors.append(f'{name}: public dataset without distributions')
         if not public and dataset.get('dcat:distribution'):
@@ -199,6 +206,7 @@ def main(argv=None):
     parser.add_argument('--version', default='v1')
     parser.add_argument('--root', default=str(ROOT), help='Project root holding data/challenge/<version>')
     parser.add_argument('--base-url', help='Public URL of the folder that will hold the release files')
+    parser.add_argument('--package-url', help='Public URL of the release ZIP (used when files are not hosted separately)')
     parser.add_argument('--publisher', help='Organising team name')
     parser.add_argument('--contact', help='Contact e-mail (mailto: optional)')
     parser.add_argument('--registry-license', help='Licence URI of the registry snapshot, once confirmed')
@@ -209,7 +217,7 @@ def main(argv=None):
     release = Path(args.root) / 'data/challenge' / args.version
     manifest = json.loads((release / 'manifest.json').read_text())
     catalog = build(manifest, args.base_url, args.publisher, args.contact, args.registry_license, args.landing_page,
-                    args.spec_url)
+                    args.spec_url, args.package_url)
     errors, open_items = validate(catalog)
     out = release / 'public/catalog.jsonld'
     out.write_text(json.dumps(catalog, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')

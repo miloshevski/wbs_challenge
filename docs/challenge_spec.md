@@ -521,9 +521,9 @@ and `dct:rights`, the last holding the safety statement from Section 1.
 | --- | --- | --- | --- |
 | §2.2 | Task description, input/output format, at least one solved example | §1, §6 | ✅ |
 | §2.2 | Preferred technology and justification | §1, §8 | ✅ GNN |
-| §2.2 | Publicly available training dataset | `dist/wbs-severity-v1-public.zip` | ⚠️ packaged; **upload and link pending** |
+| §2.2 | Publicly available training dataset | [Public Drive folder](https://drive.google.com/drive/folders/1aWvtJsA3sMWnKuA-2YJvU_hDzWQyJgtV) (anyone with the link): `wbs-severity-v1-public.zip` (SHA-256 `7d992368…53686`) and `catalog.jsonld` | ✅ published 2026-12-13; anonymous download verified byte-identical |
 | §2.2 | Non-public test dataset | `hidden/test_labels.csv`, never packaged | ✅ |
-| §2.2 | DCAT-AP metadata: source, licence, description | §10, `catalog.jsonld` | ⚠️ generated; publisher, contact, URLs and registry licence **open** |
+| §2.2 | DCAT-AP metadata: source, licence, description | §10, `catalog.jsonld` (publisher: Aleksandar Miloshevski; access URL: the public folder) | ⚠️ contact point, specification URL and registry licence still **open** |
 | §2.2 | Evaluation metric and procedure | §9, `scripts/evaluate_submission.py` | ✅ macro-F1 |
 | §2.2 | Simple reference solution with the preferred technology | §8, `scripts/gnn_reference.py` | ✅ private macro-F1 0.761 |
 | §2.3 | Pure AI / Hybrid AI phases | §7.2 | ✅ |
@@ -536,9 +536,10 @@ and `dct:rights`, the last holding the safety statement from Section 1.
 2. ~~`scripts/evaluate_submission.py`~~ and ~~baselines~~: done.
 3. ~~Reference GraphSAGE and baselines~~: done.
 4. ~~DCAT-AP catalogue~~, ~~public package~~, ~~reference container~~: done.
-5. Upload the public package and regenerate the catalogue with
-   `--base-url`, `--publisher`, `--contact`, `--spec-url`; then rebuild the
-   package.
+5. ~~Upload the public package~~: done (public Drive folder above; the
+   catalogue uses `--package-url` with the folder link). Still to add:
+   `--contact` and `--spec-url`. Then rebuild the package and upload it to the
+   same folder, replacing the old files.
 6. Confirm the registry licence and pass `--registry-license`.
 7. Agree one specification and reference on `main`. `main` currently has the
    v0.1 draft and the Codex pipeline, whose split has the coverage shortcut

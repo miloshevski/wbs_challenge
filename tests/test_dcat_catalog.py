@@ -61,6 +61,16 @@ class CatalogTests(unittest.TestCase):
                          'https://data.example.org/wbs/v1/drugs.csv')
         self.assertEqual(training['dcat:contactPoint']['vcard:hasEmail']['@id'], 'mailto:team@example.org')
 
+    def test_package_url_satisfies_access_without_per_file_download(self):
+        catalog = build(MANIFEST, package_url='https://drive.example.org/pkg.zip')
+        errors, open_items = validate(catalog)
+        self.assertEqual(errors, [])
+        self.assertFalse(any('download URL' in item for item in open_items))
+        dist = datasets(catalog)['dataset/training']['dcat:distribution'][0]
+        self.assertEqual(dist['dcat:accessURL']['@id'], 'https://drive.example.org/pkg.zip')
+        self.assertNotIn('dcat:downloadURL', dist)
+        self.assertIn('inside the release package', dist['dct:description']['@value'])
+
     def test_cli_writes_file_and_strict_fails_on_open_items(self):
         with tempfile.TemporaryDirectory() as tmp:
             release = Path(tmp) / 'data/challenge/v1'
