@@ -1,0 +1,7 @@
+# Only the reference solution's source files enter the build context.
+*
+!scripts/gnn_container.py
+!scripts/gnn_reference.py
+!scripts/challenge_baselines.py
+!scripts/evaluate_submission.py
+!scripts/risk_model.py
