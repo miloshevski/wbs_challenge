@@ -1,12 +1,15 @@
-# Challenge specification (draft v0.1)
+# Challenge specification (v1.0)
 
 **Predicting the source-reported severity of interactions between medicines
 registered in North Macedonia**
 
-Status: draft for review. Counts are from release `v1`, built by
-`scripts/build_challenge_dataset.py` (seed 20261212). The audit is in
-`reports/challenge_dataset_audit.json`. Items marked **DECISION** need an
-owner's choice before release.
+Status: **release v1, ready for submission** (2026-12-13). Counts are from
+release `v1`, built by `scripts/build_challenge_dataset.py` (seed 20261212). The
+audit is in `reports/challenge_dataset_audit.json`.
+
+Two items are still **open**: the registry licence (Section 2) and the
+catalogue contact email (Section 10). Neither changes the data, the task or
+the scoring.
 
 ---
 
@@ -41,7 +44,7 @@ attributes such as ATC codes.
 ### Preferred technology
 
 Graph neural networks (GNNs) are the preferred technology because the task is
-missing-link prediction on a drug graph. The reference solution is a small GNN
+missing-link prediction on a drug graph. The reference solution is an ensemble of two small GNNs
 (Section 8). Participants may use any method, offline (Section 7): feature-based
 machine learning, knowledge-graph rules, embeddings or hybrids. Feature models
 built on graph-derived features can be competitive. The challenge does not
@@ -53,7 +56,7 @@ claim that GNNs are superior, only that they suit the problem.
 
 | Source | Use in the challenge | Licence |
 | --- | --- | --- |
-| North Macedonia medicines register (supplied snapshot, 5,836 rows) | Brand → active ingredient → ATC code | **DECISION / risk:** upstream licence not yet confirmed with the Ministry of Health / MALMED |
+| North Macedonia medicines register (supplied snapshot, 5,836 rows) | Brand → active ingredient → ATC code | **Open / risk:** upstream licence not yet confirmed with the Ministry of Health / MALMED |
 | DDInter 2.0 bulk downloads | Interaction severity labels | CC BY-NC-SA 4.0 (attribution, non-commercial, share-alike) |
 | Project ingredient mapping (`config/ingredient_aliases.json` + documented rules) | Brand → DDInter drug identity | Released with the data under the same terms |
 
@@ -92,8 +95,8 @@ medicines, so that every brand maps to exactly one drug node:
 Release v1: **1,813 brand products → 245 drug nodes**. Rules 1–3 alone would
 give 3,543 brands → 426 drugs; rule 4 is what reduces it (see Section 4.2).
 
-Combination products are excluded from v1 (**DECISION** for v2: label =
-highest severity over component pairs).
+Combination products are excluded from v1. A possible v2 rule: label =
+highest severity over component pairs.
 
 ---
 
@@ -129,7 +132,7 @@ Rule: a pair is a `none_documented` candidate only if:
   "the drug's own group file was downloaded and lists all its interactions".
 
 Release v1: 21,558 candidate pairs. `none_documented` pairs are sampled at
-**1:1 with the graded pairs** (4,847) using a fixed seed (**DECISION**: ratio).
+**1:1 with the graded pairs** (4,847) using a fixed seed (decided: 1:1).
 
 **Why every drug must be listing-complete (rule 4 in Section 3).** In a first
 build, graded pairs could involve any drug, but `none_documented` pairs could
@@ -147,7 +150,7 @@ Known limitation, published with the data: the listing-complete heuristic and
 DDInter's own coverage limits mean some `none_documented` pairs are
 undocumented real interactions.
 
-**DECISION / risk.** A complete DDInter export (requested from the DDInter
+**Known risk (accepted for v1).** A complete DDInter export (requested from the DDInter
 team) would remove the heuristic and the artifact where pairs are absent only
 because neither drug's group file was downloaded. Until then, a model could
 partly learn "both drugs belong to unpublished ATC groups". The both-complete
@@ -165,8 +168,8 @@ rule is designed to block that.
 
 All 245 drugs occur in training, and every test drug has at least 3 training
 pairs. `minor` has only 41 test pairs (about 29 private), so its F1 is noisy.
-The bootstrap interval in Section 9 must be reported. **DECISION:** a fuller
-DDInter export would raise this number.
+The bootstrap interval in Section 9 must be reported. A fuller DDInter export
+would raise this number in a later release.
 
 ---
 
@@ -268,7 +271,7 @@ challenge therefore runs as an **offline code competition**:
   prediction files.
 - **Offline run.** The organisers run submissions without network access, given
   only the released files and the approved optional resources (Section 2).
-- **Limits.** CPU only, 8 GB RAM, 60 minutes wall time (**DECISION**).
+- **Limits.** CPU only, 8 GB RAM, 60 minutes wall time (decided; Section 7.1).
 - **Banned data.** Hard-coded external interaction data (DDInter, DrugBank,
   drugs.com, label text, LLM-generated interaction lists) is prohibited.
   Winning code is reviewed and must be reproducible from the released data with
@@ -306,53 +309,79 @@ this challenge.
 
 ## 8. Reference solution (preferred technology)
 
-A deliberately small model that other teams should be able to beat:
+The reference is an **ensemble of two small GNNs**. Their class probabilities
+are averaged, and each GNN is itself averaged over 3 fixed seeds. It uses one
+technology (graph neural networks), so it is a Pure AI solution in the sense of
+§7.2. Implementation: `scripts/ensemble_solution.py`.
 
-- **Graph:** undirected, 245 nodes, with message-passing edges from
-  graded training pairs only. `none_documented` training pairs are used as
-  supervision, not as edges.
-- **Node features:** multi-hot ATC prefixes at levels 1–4, e.g. `N`, `N02`,
-  `N02B`, `N02BA`, plus log degree.
-- **Encoder:** 2-layer GraphSAGE with mean aggregation, hidden size 64, ReLU and
-  dropout 0.2.
-- **Decoder:** an MLP on `[h_a * h_b, |h_a - h_b|]`, outputting 4 classes and
-  symmetric by construction.
-- **Training:** class-weighted cross-entropy, Adam with learning rate 1e-2, 200
-  epochs. Early stopping on a validation split carved from train only (10%,
-  stratified). Results are averaged over 3 fixed seeds.
-- **Fixed in advance:** the configuration is not tuned on test or leaderboard
-  data, and is published with its train-only validation score.
-- **Leakage control:** each epoch, graded training pairs are split 70/30
-  into message edges and supervision edges, so no supervised pair sees its own
-  edge during message passing. Test pairs never have one either. At
-  prediction time, all graded training pairs are message edges.
-- **Implementation:** `scripts/gnn_reference.py`, plain PyTorch 2.15 on CPU
-  (`requirements-gnn.txt`, optional; the rest of the project does not need
-  it). Runs are deterministic: a rerun gives a byte-identical submission in
-  about 15 seconds.
-- **Container:** `Dockerfile.reference` (Python 3.14.10, numpy 2.5.5, pandas
-  3.1.2, CPU torch 2.15.0, non-root). The entrypoint is
-  `scripts/gnn_container.py`; it trains the fixed ensemble from `/data` at
-  start-up, so no weights ship in the image. Verified offline with
-  `--network none --cpus 1 --memory 2g`: 13.6 s, predictions byte-identical
-  to the reference run, private macro-F1 0.7606.
+**Shared by both members:**
+- **Graph:** 245 drug nodes. Message-passing edges come from graded training
+  pairs only; `none_documented` training pairs are supervision targets, never
+  edges.
+- **Leakage control:** a pair never sees its own edge during message passing,
+  and test pairs never have one. At prediction time, all graded training pairs
+  are message edges.
+- **Training:** class-weighted cross-entropy with Adam. Early stopping on a
+  stratified 10% validation split carved from `train.csv` only, with the same
+  split for both members.
 
-  ```bash
-  docker build -f Dockerfile.reference -t wbs-severity-reference .
-  docker run --rm --network none -v "$PWD/data/challenge/v1/public:/data:ro" \
-    -v "$PWD/out:/output" wbs-severity-reference
-  ```
+**Member 1: GraphSAGE** (`scripts/gnn_reference.py`)
+- **Node features:** multi-hot ATC prefixes at levels 1–4 (e.g. `N`, `N02`,
+  `N02B`, `N02BA`) plus log degree.
+- **Encoder:** 2-layer GraphSAGE, mean aggregation, hidden 64, dropout 0.2.
+- **Decoder:** an MLP on `[h_a·h_b, |h_a − h_b|]`.
+- **Training:** learning rate 1e-2. Each epoch, graded training pairs are split
+  70/30 into message and supervision edges.
+
+**Member 2: relational GNN (R-GCN)** (`scripts/rgcn_solution.py`, model by
+Stefan Velkov)
+- **Graph:** ATC codes at levels 1–3 are extra nodes with learned embeddings. A
+  drug starts as the mean of its ATC ancestors.
+- **Relations:** drug–ATC hierarchy per level, plus one relation per training
+  severity (major, moderate, minor).
+- **Encoder:** 2 R-GCN layers (mean aggregation per relation, 8 bases),
+  hidden 64, dropout 0.3.
+- **Decoder:** an MLP on `[h_a + h_b, h_a·h_b, |h_a − h_b|]`.
+- **Training:** learning rate 5e-3, weight decay 1e-4. 5 steps per epoch; in
+  each step one fifth of the training pairs are targets and are removed from
+  message passing.
+- **Implementation:** plain PyTorch, numerically identical to
+  torch_geometric's `RGCNConv`.
+
+**How the reference was chosen.**
+- **Member settings were fixed in advance.** GraphSAGE's before any test score
+  was computed; the R-GCN uses its author's defaults.
+- **Selection used validation only.** The three candidates were compared on the
+  train-only validation split, with no test data involved: GraphSAGE 0.7233,
+  R-GCN 0.7494, ensemble **0.7645**. The ensemble won and was chosen before its
+  test score was computed.
+- **Runs are deterministic.** A rerun gives a byte-identical submission.
+
+**Container:** `Dockerfile.reference` (Python 3.14.10, numpy 2.5.5, pandas
+3.1.2, CPU torch 2.15.0, non-root).
+- **Entrypoint:** `scripts/ensemble_solution.py`. It trains both 3-seed
+  ensembles from `/data` at start-up, so no weights ship in the image.
+- **Verified offline** with `--network none --cpus 1 --memory 2g`: 42 s, with
+  predictions byte-identical to the local run.
+
+```bash
+docker build -f Dockerfile.reference -t wbs-severity-reference .
+docker run --rm --network none -v "$PWD/data/challenge/v1/public:/data:ro" \
+  -v "$PWD/out:/output" wbs-severity-reference
+```
 
 ### Reference result (release v1)
 
-| Model | Validation macro-F1 (3 seeds, train-only split) | Private macro-F1 | 95% CI | Public | F1 none / minor / moderate / major |
+| Model | Validation macro-F1 (train-only split) | Private macro-F1 | 95% CI | Public | F1 none / minor / moderate / major |
 | --- | --- | --- | --- | --- | --- |
-| GraphSAGE reference | 0.715 ± 0.015 | **0.761** | 0.727–0.801 | 0.767 | 0.89 / 0.54 / 0.78 / 0.83 |
+| **Reference: GraphSAGE + R-GCN ensemble** | **0.7645** | **0.7979** | 0.759–0.839 | 0.797 | 0.89 / 0.62 / 0.83 / 0.86 |
+| R-GCN member alone | 0.7494 | 0.7771 | 0.741–0.818 | 0.826 | 0.87 / 0.57 / 0.82 / 0.85 |
+| GraphSAGE member alone | 0.7233 | 0.7606 | 0.727–0.801 | 0.767 | 0.89 / 0.54 / 0.78 / 0.83 |
 | Best classic baseline (ATC + label profile) | — | 0.598 | 0.572–0.625 | 0.590 | 0.75 / 0.26 / 0.69 / 0.69 |
 
-The configuration above was fixed before any test score was computed and has
-not been changed since. The validation score (0.715) and test score (0.761)
-agree, so the test split is not unusually easy for this model.
+**`b` = 0.7979.** The members' test scores are shown for transparency only;
+they played no part in the choice. The ordering on validation and on test is
+the same, so the choice did not depend on the test split.
 
 **Degree signal (expected, not a leak).** A model using only the two drugs'
 training degrees reaches macro-F1 0.386 against 0.167 for a constant guess.
@@ -362,17 +391,14 @@ pairs among eligible drugs, this reflects the real population rather than a
 sampling artifact. It also partly reflects that well-studied drugs have more
 documented interactions. Teams can exploit it legitimately.
 
-**Decided (2026-12-12): keep the reference as is (option A).** The original question was whether it is beatable enough. At 0.76 the simple GNN is
-well above the classic baselines, and its weakest class is `minor` (0.54).
-Strong teams have room to improve through typed edges (severity-aware message
-passing), approved side-effect features, ensembles and calibration of
-`minor`, so the reference seems beatable. The risk is that no team beats it
-and everyone scores 0. Options:
-- **A — keep as is.** This is the recommendation: the configuration is plain
-  and untuned.
-- **B — publish a weaker reference.** For example, ATC features only without
-  the degree feature, or a single seed. Choose this before release, without
-  looking at test scores again.
+**Decided (2026-12-13): the ensemble replaces the GraphSAGE-only reference.**
+It is the best of the three candidates on validation.
+- **The trade-off:** a stronger `b` means a team must exceed 0.798 to score
+  above 0. That risk was accepted.
+- **Room is still left:**
+  - `minor` remains weak (F1 0.62, with 41 private test pairs);
+  - the allowed side-effect and CYP features are unused;
+  - calibration, larger ensembles and hybrid methods remain open.
 - **Baselines reported alongside:** a majority class (`moderate`) predictor, a
   stratified random predictor, and logistic regression on ATC-pair features.
   These show where the reference stands.
@@ -428,20 +454,14 @@ keeps class counts fixed.
   captures much of it.
 - **`minor` stays hard** (F1 ≤ 0.26), with only 41 test pairs.
 
-**DECISION: which baselines to publish.**
-- *Option A:* publish only the trivial baselines and the GNN reference. Teams
-  then discover graph-feature models themselves.
-- *Option B:* publish all of them. Teams see that 0.60 is reachable with
-  classic machine learning, which raises the bar.
-
-Either way, the reference must stay beatable: if the GNN reference scores
-around the 0.60 baseline, strong teams will need graph or hybrid methods to
-win.
+**Decided: all baselines are published** (former option B). Teams see that
+0.60 is reachable with classic machine learning and that the GNN reference
+(0.798) is well above it.
 - **Beating the reference.** A team beats it when its private macro-F1 is above
   the reference's private macro-F1. If no team does, all teams score 0. The
   reference is not tuned toward a target value.
 - **Leaderboard use.** The public part is used only for interim feedback, and
-  the number of public submissions per day is limited (**DECISION**: 3).
+  the number of public submissions per day is limited to 3.
 
 ---
 
@@ -481,15 +501,15 @@ Three `dcat:Dataset` records are published in one `dcat:Catalog`.
 | --- | --- | --- | --- |
 | `dct:title` | North Macedonia medicines register – challenge snapshot | Medicine interaction severity – training pairs | Medicine interaction severity – hidden test labels |
 | `dct:description` | Eligible brand products with ATC codes and brand→ingredient mapping | Ingredient pairs with severity classes derived from DDInter 2.0 | Hidden labels for evaluation |
-| `dct:identifier` | Persistent ID (**DECISION**) | … | … |
+| `dct:identifier` | `wbs-severity-v1-registry` | `wbs-severity-v1-training` | `wbs-severity-v1-test-labels` |
 | `dcat:keyword` | medicines, ATC, North Macedonia | drug–drug interaction, link prediction, GNN | evaluation |
 | `dcat:theme` | `http://publications.europa.eu/resource/authority/data-theme/HEAL` | HEAL | HEAL |
-| `dct:publisher` | Challenge organiser (**DECISION**) | same | same |
-| `dcat:contactPoint` | vCard email (**DECISION**) | same | same |
+| `dct:publisher` | Aleksandar Miloshevski (challenge organiser) | same | same |
+| `dcat:contactPoint` | vCard email (**open**) | same | same |
 | `dct:issued` / `dct:modified` | release dates | release dates | release dates |
 | `dct:spatial` | `http://publications.europa.eu/resource/authority/country/MKD` | MKD | MKD |
 | `dct:language` | MKD and ENG language URIs | ENG | ENG |
-| `dct:license` | **DECISION** (pending registry terms) | `https://creativecommons.org/licenses/by-nc-sa/4.0/` | same as training |
+| `dct:license` | **open** (pending registry terms) | `https://creativecommons.org/licenses/by-nc-sa/4.0/` | same as training |
 | `dct:accessRights` | PUBLIC | PUBLIC | NON_PUBLIC |
 | `dct:provenance` | Supplied snapshot, row-position IDs | DDInter 2.0 bulk CSVs (8 ATC groups), mapping rules v1 | Same build as training |
 | `dct:conformsTo` | Schema in this spec, §6.1 | §6.1 | §6.1 |
@@ -525,7 +545,7 @@ and `dct:rights`, the last holding the safety statement from Section 1.
 | §2.2 | Non-public test dataset | `hidden/test_labels.csv`, never packaged | ✅ |
 | §2.2 | DCAT-AP metadata: source, licence, description | §10, `catalog.jsonld` (publisher: Aleksandar Miloshevski; access URL: the public folder) | ⚠️ contact point, specification URL and registry licence still **open** |
 | §2.2 | Evaluation metric and procedure | §9, `scripts/evaluate_submission.py` | ✅ macro-F1 |
-| §2.2 | Simple reference solution with the preferred technology | §8, `scripts/gnn_reference.py` | ✅ private macro-F1 0.761 |
+| §2.2 | Simple reference solution with the preferred technology | §8, `scripts/ensemble_solution.py` (GraphSAGE + R-GCN) | ✅ private macro-F1 0.798 |
 | §2.3 | Pure AI / Hybrid AI phases | §7.2 | ✅ |
 | §2.4 | Solutions as Docker containers reading inputs and writing predictions | §7.1, `Dockerfile.reference` | ✅ built and run offline |
 | §2.4 | Evaluation on the hidden test set with the predefined metric | §7.1, §9 | ✅ |
@@ -534,7 +554,7 @@ and `dct:rights`, the last holding the safety statement from Section 1.
 
 1. ~~`scripts/build_challenge_dataset.py`~~: done (release v1).
 2. ~~`scripts/evaluate_submission.py`~~ and ~~baselines~~: done.
-3. ~~Reference GraphSAGE and baselines~~: done.
+3. ~~Reference GNN and baselines~~: done (ensemble since 2026-12-13).
 4. ~~DCAT-AP catalogue~~, ~~public package~~, ~~reference container~~: done.
 5. ~~Upload the public package~~: done (public Drive folder above; the
    catalogue uses `--package-url` with the folder link). Still to add:
@@ -542,7 +562,8 @@ and `dct:rights`, the last holding the safety statement from Section 1.
    same folder, replacing the old files.
 6. Confirm the registry licence and pass `--registry-license`.
 7. ~~Agree one specification and reference on `main`~~: done. This
-   specification and `scripts/gnn_reference.py` are the official versions on
+   specification and `scripts/ensemble_solution.py` (GraphSAGE + R-GCN, from
+   2026-12-13) are the official versions on
    `main`. The independent Codex pipeline (`docs/gnn_solution.md`) remains as
    an alternative. Its own split has the coverage shortcut
    (`docs/review_codex_gnn_main.md`), so it is not the challenge reference.

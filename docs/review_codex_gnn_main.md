@@ -22,7 +22,8 @@ Its strengths:
 **One blocking issue: the challenge split leaks the class through DDInter
 download coverage.** Because of it, the recorded private macro-F1 of 0.790
 cannot be read as pharmacological skill. It is also not comparable to the
-other reference, which scores 0.761 on a split without the leak.
+other reference, which scores 0.761 on a split without the leak. (Since 2026-12-13 the
+official reference is a GraphSAGE + R-GCN ensemble at 0.798.)
 
 ## Blocking: coverage shortcut in the challenge split
 

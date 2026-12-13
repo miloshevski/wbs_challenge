@@ -41,7 +41,7 @@ webapp/          Local backend (Python stdlib) + React/Vite frontend (built into
 webapp/gnn_*     Alternative GNN app (Codex pipeline), served by make gnn-ui
 tests/           Python (unittest) and Node tests
 config/          Reviewed ingredient synonyms and search configuration
-Dockerfile.reference   Official challenge reference container
+Dockerfile.reference   Official challenge reference container (GraphSAGE + R-GCN ensemble)
 Dockerfile.gnn         Container for the alternative Codex pipeline
 data/ reports/ dist/   Local only, ignored by Git
 ```
@@ -132,8 +132,8 @@ others.
   or GNN + gradient boosting.
 
 **Scoring for other teams:** `max(0, min(1, (s − b)/(m − b)))`, where `b` is our
-reference score. If nobody beats `b`, everyone gets 0 on our challenge, so the
-reference must stay simple.
+reference score. If nobody beats `b`, everyone gets 0 on our challenge. We chose
+the strongest reference on validation (0.798), so the bar is high.
 
 ---
 
@@ -174,24 +174,34 @@ Files in `data/challenge/v1/`:
 
 ## 7. Benchmark
 
-**Reference = `b` = private macro-F1 0.7606** (95% CI 0.727–0.801).
+**Reference = `b` = private macro-F1 0.7979** (95% CI 0.759–0.839): an
+ensemble of our GraphSAGE and Stefan's R-GCN.
 
-| Model | Private macro-F1 | F1 none / minor / moderate / major |
-| --- | --- | --- |
-| **GraphSAGE reference** (`scripts/gnn_reference.py`, `Dockerfile.reference`) | **0.7606** | 0.889 / 0.540 / 0.783 / 0.829 |
-| Logistic regression, ATC + neighbour label profiles | 0.598 | 0.75 / 0.26 / 0.69 / 0.69 |
-| Logistic regression, ATC only | 0.437 | 0.66 / 0.09 / 0.48 / 0.52 |
-| Random (training class frequencies) | 0.253 | |
-| Always `none_documented` | 0.167 | |
-| Always `moderate` | 0.126 | |
+| Model | Validation (train-only) | Private macro-F1 | F1 none / minor / moderate / major |
+| --- | --- | --- | --- |
+| **Reference: GraphSAGE + R-GCN ensemble** (`scripts/ensemble_solution.py`, `Dockerfile.reference`) | **0.7645** | **0.7979** | 0.886 / 0.623 / 0.827 / 0.856 |
+| R-GCN alone (Stefan's model; `scripts/rgcn_solution.py`, `Dockerfile.rgcn`) | 0.7494 | 0.7771 | 0.867 / 0.571 / 0.824 / 0.846 |
+| GraphSAGE alone (`scripts/gnn_reference.py`) | 0.7233 | 0.7606 | 0.889 / 0.540 / 0.783 / 0.829 |
+| Logistic regression, ATC + neighbour label profiles | — | 0.598 | 0.75 / 0.26 / 0.69 / 0.69 |
+| Logistic regression, ATC only | — | 0.437 | 0.66 / 0.09 / 0.48 / 0.52 |
+| Random (training class frequencies) | — | 0.253 | |
+| Always `none_documented` | — | 0.167 | |
+| Always `moderate` | — | 0.126 | |
 
-**The reference:**
-- 2-layer GraphSAGE (64 hidden units);
-- node features: ATC prefixes plus training degree;
-- symmetric pair decoder; 3 seeds averaged.
+**The reference** averages the class probabilities of two GNNs, each over 3
+seeds:
+- **GraphSAGE:** 2 layers, 64 hidden units; ATC prefixes plus training degree as
+  features; untyped interaction edges.
+- **R-GCN (Stefan):** severity-typed edges (major, moderate, minor) and ATC
+  codes as graph nodes.
 
-The configuration was fixed before any test score was seen. It runs offline in
-Docker in about 14 seconds:
+**How it was chosen:**
+- **By validation only.** The three candidates were compared on the train-only
+  validation split; the ensemble won before its test score was computed.
+- **Fixed settings.** Neither member was tuned on test data.
+- **Same ordering on test.** The order on test matches validation.
+
+It runs offline in Docker in about 42 seconds:
 
 ```bash
 docker build -f Dockerfile.reference -t wbs-severity-reference .
@@ -243,6 +253,10 @@ package re-published.
 
 ## 9. Ideas to beat the reference (for our solutions)
 
+**Already in the reference:** Stefan's R-GCN (severity-typed edges, ATC nodes) and ensembling
+it with GraphSAGE. A team solution must now beat 0.798. See
+[rgcn_solution.md](rgcn_solution.md), including the training bug fixed while packaging it.
+
 1. **Improve `minor` (F1 0.54).** Use class weights, thresholds or a focal loss
    tuned with CV.
 2. **Use edge severity.** Try relational GNNs (R-GCN) or per-relation
@@ -265,7 +279,7 @@ package re-published.
 | Non-public test data | ✅ kept by the organiser |
 | DCAT-AP metadata | ⚠️ `catalog.jsonld` generated. Contact e-mail and the registry licence are still open. |
 | Metric and procedure | ✅ macro-F1 + evaluator |
-| Simple reference with the preferred technology | ✅ GraphSAGE 0.7606 |
+| Simple reference with the preferred technology | ✅ GNN ensemble (GraphSAGE + R-GCN) 0.7979 |
 | Pure/Hybrid phases, Docker submission | ✅ spec §7 |
 
 Open items:
@@ -285,7 +299,9 @@ make serve                # explorer + GNN page (8765)
 make gnn-ui               # Codex GNN app (8766)
 make challenge-data       # rebuild release v1 (organiser; needs DDInter data)
 make challenge-baselines  # score baselines
-make challenge-gnn        # train/score the reference (needs PyTorch)
+make challenge-reference  # train/score the reference ensemble (needs PyTorch)
+make challenge-gnn        # GraphSAGE member alone
+make challenge-rgcn       # R-GCN member alone
 .venv/bin/python -m scripts.build_dcat_catalog --version v1        # DCAT-AP metadata
 .venv/bin/python -m scripts.package_public_release --version v1    # public ZIP
 ```
