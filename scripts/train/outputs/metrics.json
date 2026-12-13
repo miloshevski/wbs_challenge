@@ -13,11 +13,23 @@
     "weight_decay": 0.0001,
     "epochs": 200,
     "patience": 30,
-    "min_epochs": 30,
+    "min_epochs": 20,
     "supervision_ratio": 0.2,
     "use_substance_id_embedding": false,
     "mp_edges": "hierarchy+interaction",
-    "run_both_mp": true
+    "run_both_mp": false,
+    "cv": false,
+    "cv_folds": 5,
+    "grid": [
+      "hidden_dim=128",
+      "dropout=0.3",
+      "lr=5e-3",
+      "weight_decay=1e-5"
+    ],
+    "max_trials": null,
+    "cv_name": "cv_20261213_095006",
+    "cv_no_plots": false,
+    "cv_verbose": false
   },
   "results": {
     "baselines": {
@@ -41,25 +53,14 @@
       }
     },
     "hierarchy+interaction": {
-      "best_epoch": 58,
-      "best_val_f1": 0.8662291724657677,
-      "test_accuracy": 0.9245508982035928,
-      "test_macro_f1": 0.8701512597334427,
+      "best_epoch": 111,
+      "best_val_f1": 0.8899249743998602,
+      "test_accuracy": 0.9249500998003992,
+      "test_macro_f1": 0.8560245585165064,
       "test_per_class_f1": [
-        0.8814814814814815,
-        0.9497515184980674,
-        0.7792207792207793
-      ]
-    },
-    "hierarchy": {
-      "best_epoch": 73,
-      "best_val_f1": 0.6859110009600046,
-      "test_accuracy": 0.743313373253493,
-      "test_macro_f1": 0.6905770414378646,
-      "test_per_class_f1": [
-        0.6450723638869745,
-        0.8035431825371718,
-        0.6231155778894473
+        0.8914505283381364,
+        0.9511329511329512,
+        0.7254901960784313
       ]
     }
   }

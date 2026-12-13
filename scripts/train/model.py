@@ -5,8 +5,13 @@ Architecture:
 - ATC nodes have learnable embeddings
 - Substance nodes: initial features = mean of ancestor ATC embeddings
 - Edge classifier head: symmetric concat [h_a + h_b, h_a * h_b, |h_a - h_b|] -> MLP -> 3 logits
+
+This version computes exactly the same thing as the first one, but without Python loops over
+substances / pairs / edges (initial features, classifier head and interaction-edge construction
+are vectorized), which makes training and cross-validation much faster.
 """
 
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -22,6 +27,7 @@ class DDIGNN(nn.Module):
     - Node types: "atc", "substance"
     - Edge types: hierarchy edges (substance->atc_L1, atc_L1->substance, etc.)
                  + interaction edges (substance->substance per severity)
+    - Node ids are global: ATC nodes are 0..n_atc-1, substance nodes follow (n_atc..).
     """
 
     def __init__(
@@ -58,10 +64,9 @@ class DDIGNN(nn.Module):
 
         # --- Message Passing Layers (RGCNConv on homogeneous graph) ---
         self.rgcn_layers = nn.ModuleList()
-        for i in range(n_layers):
-            in_dim = hidden_dim if i == 0 else hidden_dim
+        for _ in range(n_layers):
             self.rgcn_layers.append(
-                RGCNConv(in_dim, hidden_dim, num_relations=n_relations, num_bases=min(8, n_relations))
+                RGCNConv(hidden_dim, hidden_dim, num_relations=n_relations, num_bases=min(8, n_relations))
             )
 
         # --- Classifier Head ---
@@ -81,6 +86,35 @@ class DDIGNN(nn.Module):
         if self.substance_id_embedding is not None:
             nn.init.xavier_uniform_(self.substance_id_embedding.weight)
 
+        # Cache for the (static) substance -> ancestor index tensors
+        self._anc_cache = None
+
+    def _ancestor_index(self, substance_to_ancestors, atc_to_idx, substance_to_idx, device):
+        """Padded index tensors describing every substance's ATC ancestors (built once, then cached)."""
+        c = self._anc_cache
+        if (c is not None and c["s2a"] is substance_to_ancestors and c["a2i"] is atc_to_idx
+                and c["s2i"] is substance_to_idx and c["device"] == device):
+            return c
+
+        substances = list(substance_to_ancestors.keys())
+        sub_idx = torch.tensor([substance_to_idx[s] for s in substances], dtype=torch.long)
+        k = max([len(substance_to_ancestors[s]) for s in substances] + [1])
+        anc = torch.zeros(len(substances), k, dtype=torch.long)
+        mask = torch.zeros(len(substances), k)
+        for i, s in enumerate(substances):
+            idxs = [atc_to_idx[a] for a in substance_to_ancestors[s]]
+            if idxs:
+                anc[i, :len(idxs)] = torch.tensor(idxs, dtype=torch.long)
+                mask[i, :len(idxs)] = 1.0
+        assert int(anc.max()) < self.n_atc, "ATC ancestor index must point to an ATC node (0..n_atc-1)"
+        assert int(sub_idx.min()) >= self.n_atc, "substance node ids must come after the ATC nodes"
+
+        self._anc_cache = {
+            "s2a": substance_to_ancestors, "a2i": atc_to_idx, "s2i": substance_to_idx, "device": device,
+            "sub_idx": sub_idx.to(device), "anc": anc.to(device), "mask": mask.to(device),
+        }
+        return self._anc_cache
+
     def compute_initial_features(
         self,
         substance_to_ancestors: Dict[str, List[str]],
@@ -94,29 +128,20 @@ class DDIGNN(nn.Module):
         ATC nodes: learnable embeddings
         Substance nodes: mean of ancestor ATC embeddings (+ optional substance ID embedding)
         """
-        n_atc = self.n_atc
-        n_substances = self.n_substances
-        total_nodes = n_atc + n_substances
+        c = self._ancestor_index(substance_to_ancestors, atc_to_idx, substance_to_idx, device)
+        atc_w = self.atc_embedding.weight                                   # [n_atc, H]
 
-        # Start with ATC embeddings
-        x = torch.zeros(total_nodes, self.hidden_dim, device=device)
-        x[:n_atc] = self.atc_embedding.weight
+        # mean of the ancestors' embeddings (substances with no ancestors keep a zero vector)
+        emb = atc_w[c["anc"]] * c["mask"].unsqueeze(-1)                      # [S, K, H]
+        sub_feat = emb.sum(dim=1) / c["mask"].sum(dim=1, keepdim=True).clamp(min=1.0)
 
-        # Substance features: mean of ancestor ATC embeddings
-        for substance, ancestors in substance_to_ancestors.items():
-            s_idx = substance_to_idx[substance]
-            ancestor_indices = [atc_to_idx[a] for a in ancestors]
-            if ancestor_indices:
-                # Mean of ancestor embeddings (which are slices of atc_embedding.weight)
-                x[s_idx] = x[ancestor_indices].mean(dim=0)
+        if self.use_substance_id_embedding:
+            local_idx = c["sub_idx"] - self.n_atc
+            sub_feat = sub_feat + self.substance_proj(self.substance_id_embedding(local_idx))
 
-            # Add substance ID embedding if enabled
-            if self.use_substance_id_embedding:
-                local_idx = s_idx - n_atc
-                subst_emb = self.substance_id_embedding(torch.tensor(local_idx, device=device))
-                x[s_idx] = x[s_idx] + self.substance_proj(subst_emb)
-
-        return x
+        x = torch.cat([atc_w, torch.zeros(self.n_substances, self.hidden_dim, device=device,
+                                          dtype=atc_w.dtype)], dim=0)
+        return x.index_copy(0, c["sub_idx"], sub_feat)
 
     def forward(
         self,
@@ -155,23 +180,16 @@ class DDIGNN(nn.Module):
                 h = F.relu(h)
                 h = F.dropout(h, p=self.dropout, training=self.training)
 
-        # Edge classification
-        pair_logits = []
-        for a_idx, b_idx in pair_indices:
-            h_a = h[a_idx]
-            h_b = h[b_idx]
+        # Edge classification (all pairs at once)
+        pairs = torch.as_tensor(pair_indices, dtype=torch.long, device=device).reshape(-1, 2)
+        if pairs.shape[0] == 0:
+            return h.new_zeros((0, 3))
+        h_a = h[pairs[:, 0]]
+        h_b = h[pairs[:, 1]]
 
-            # Symmetric combination: [h_a + h_b, h_a * h_b, |h_a - h_b|]
-            combined = torch.cat([
-                h_a + h_b,
-                h_a * h_b,
-                torch.abs(h_a - h_b)
-            ], dim=0)
-
-            logits = self.classifier(combined)
-            pair_logits.append(logits)
-
-        return torch.stack(pair_logits)  # [n_pairs, 3]
+        # Symmetric combination: [h_a + h_b, h_a * h_b, |h_a - h_b|]
+        combined = torch.cat([h_a + h_b, h_a * h_b, torch.abs(h_a - h_b)], dim=1)
+        return self.classifier(combined)  # [n_pairs, 3]
 
 
 class DDIGraphData:
@@ -180,6 +198,8 @@ class DDIGraphData:
 
     We map heterogeneous edge types to integer relation IDs.
     """
+
+    INTERACTION_PREFIX = "interaction_sev"
 
     def __init__(self, mp_edge_types: List[str]):
         """
@@ -200,7 +220,7 @@ class DDIGraphData:
         device: torch.device,
     ):
         """
-        Build PyG Data object with homogeneous graph.
+        Build the homogeneous graph for RGCNConv.
 
         Args:
             graph_data: Output from build_graph_data()
@@ -211,10 +231,9 @@ class DDIGraphData:
         Returns:
             edge_index: [2, n_edges]
             edge_type: [n_edges] relation IDs
-            pair_indices: List of (a_idx, b_idx) for supervision
-            labels: Tensor of labels for supervision
+            pair_indices, labels: the training pairs stored in graph_data. NOTE: they do NOT depend on
+                               `train_pairs_for_mp` and are not used by train.py (it indexes its own pairs).
         """
-        # Build edges (NO node features - model computes them from embeddings)
         edge_list = []
         edge_type_list = []
 
@@ -229,15 +248,20 @@ class DDIGraphData:
                 edge_list.append(edge_idx.to(device))
                 edge_type_list.append(torch.full((n_edges,), rel_id, dtype=torch.long, device=device))
 
-        # 2. Interaction edges (only from train_pairs_for_mp)
-        # These are substance-substance edges with relation type based on severity
-        for a_idx, b_idx, sev in train_pairs_for_mp:
-            rel_name = f"interaction_sev{sev}"
-            if rel_name in self.relation_to_id:
-                rel_id = self.relation_to_id[rel_name]
-                # Add both directions
-                edge_list.append(torch.tensor([[a_idx, b_idx], [b_idx, a_idx]], dtype=torch.long, device=device))
-                edge_type_list.append(torch.tensor([rel_id, rel_id], dtype=torch.long, device=device))
+        # 2. Interaction edges (only from train_pairs_for_mp), one relation per severity, both directions
+        if len(train_pairs_for_mp) > 0:
+            arr = np.asarray(train_pairs_for_mp, dtype=np.int64).reshape(-1, 3)
+            for rel_name, rel_id in self.relation_to_id.items():
+                if not rel_name.startswith(self.INTERACTION_PREFIX):
+                    continue
+                sev = int(rel_name[len(self.INTERACTION_PREFIX):])
+                sel = arr[arr[:, 2] == sev]
+                if len(sel) == 0:
+                    continue
+                src = np.concatenate([sel[:, 0], sel[:, 1]])
+                dst = np.concatenate([sel[:, 1], sel[:, 0]])
+                edge_list.append(torch.from_numpy(np.stack([src, dst])).to(device))
+                edge_type_list.append(torch.full((src.shape[0],), rel_id, dtype=torch.long, device=device))
 
         if edge_list:
             edge_index = torch.cat(edge_list, dim=1)
@@ -246,7 +270,7 @@ class DDIGraphData:
             edge_index = torch.empty((2, 0), dtype=torch.long, device=device)
             edge_type = torch.empty((0,), dtype=torch.long, device=device)
 
-        # Supervision pairs (all training pairs)
+        # Kept for backward compatibility (not used by train.py)
         pair_indices = graph_data["train_pair_indices"]
         labels = torch.tensor(graph_data["train_labels"], dtype=torch.long, device=device)
 

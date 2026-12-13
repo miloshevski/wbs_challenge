@@ -1,0 +1,11 @@
+{
+  "params": {
+    "hidden_dim": 128,
+    "dropout": 0.3,
+    "lr": 0.005,
+    "weight_decay": 1e-05
+  },
+  "mean_macro_f1": 0.8821229456027083,
+  "std_macro_f1": 0.020459552623997658,
+  "folder": "trial_011_do0.3_hd128_lr0.005_wd1e-05"
+}

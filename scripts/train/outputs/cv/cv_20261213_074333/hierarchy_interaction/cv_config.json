@@ -1,0 +1,53 @@
+{
+  "grid": {
+    "lr": [
+      0.001,
+      0.005
+    ],
+    "hidden_dim": [
+      32,
+      64
+    ],
+    "dropout": [
+      0.3,
+      0.5
+    ],
+    "weight_decay": [
+      0.0001,
+      0.001
+    ]
+  },
+  "n_configs": 16,
+  "cv_folds": 5,
+  "split": "random",
+  "mp_variant": "hierarchy+interaction",
+  "dev_pairs": 10017,
+  "test_pairs_untouched": 2505,
+  "args": {
+    "db": "data\\intermediate\\medication_kg.sqlite",
+    "output_dir": "scripts\\train\\outputs",
+    "max_atc_level": 3,
+    "split": "random",
+    "cold_start_frac": 0.15,
+    "seed": 42,
+    "hidden_dim": 64,
+    "n_layers": 2,
+    "dropout": 0.3,
+    "lr": 0.005,
+    "weight_decay": 0.0001,
+    "epochs": 200,
+    "patience": 15,
+    "min_epochs": 20,
+    "supervision_ratio": 0.2,
+    "use_substance_id_embedding": false,
+    "mp_edges": "hierarchy+interaction",
+    "run_both_mp": false,
+    "cv": true,
+    "cv_folds": 5,
+    "grid": null,
+    "max_trials": null,
+    "cv_name": "cv_20261213_074333",
+    "cv_no_plots": false,
+    "cv_verbose": false
+  }
+}

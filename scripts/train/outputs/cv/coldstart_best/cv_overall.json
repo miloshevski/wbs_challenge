@@ -1,0 +1,70 @@
+{
+  "args": {
+    "db": "data\\intermediate\\medication_kg.sqlite",
+    "output_dir": "scripts\\train\\outputs",
+    "max_atc_level": 3,
+    "split": "cold_start",
+    "cold_start_frac": 0.15,
+    "seed": 42,
+    "hidden_dim": 64,
+    "n_layers": 2,
+    "dropout": 0.3,
+    "lr": 0.005,
+    "weight_decay": 0.0001,
+    "epochs": 200,
+    "patience": 15,
+    "min_epochs": 20,
+    "supervision_ratio": 0.2,
+    "use_substance_id_embedding": false,
+    "mp_edges": "hierarchy+interaction",
+    "run_both_mp": true,
+    "cv": true,
+    "cv_folds": 5,
+    "grid": [
+      "hidden_dim=64",
+      "dropout=0.3",
+      "lr=5e-3",
+      "weight_decay=1e-4"
+    ],
+    "max_trials": null,
+    "cv_name": "coldstart_best",
+    "cv_no_plots": false,
+    "cv_verbose": false
+  },
+  "results": {
+    "hierarchy+interaction": {
+      "best_params": {
+        "hidden_dim": 64,
+        "dropout": 0.3,
+        "lr": 0.005,
+        "weight_decay": 0.0001
+      },
+      "cv_mean_macro_f1": 0.8014990918738907,
+      "cv_std_macro_f1": 0.02369183891317487,
+      "test_macro_f1": 0.5873502727089364,
+      "test_accuracy": 0.7684328567423605,
+      "test_per_class_f1": [
+        0.4650793650793651,
+        0.853309481216458,
+        0.44366197183098594
+      ]
+    },
+    "hierarchy": {
+      "best_params": {
+        "hidden_dim": 64,
+        "dropout": 0.3,
+        "lr": 0.005,
+        "weight_decay": 0.0001
+      },
+      "cv_mean_macro_f1": 0.5718341537064016,
+      "cv_std_macro_f1": 0.03949516941119043,
+      "test_macro_f1": 0.6031202042647822,
+      "test_accuracy": 0.6832071768993552,
+      "test_per_class_f1": [
+        0.5771938057250118,
+        0.7662397072278133,
+        0.4659270998415214
+      ]
+    }
+  }
+}

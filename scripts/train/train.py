@@ -1,35 +1,43 @@
 #!/usr/bin/env python
-"""Training script for DDI severity prediction GNN.
+"""Training script for DDI severity prediction GNN (with optional cross-validation search).
 
 Usage:
+    # single run (train/val/test split)
     python scripts/train/train.py --db data/intermediate/medication_kg.sqlite --max-atc-level 3
-    python scripts/train/train.py --db data/intermediate/medication_kg.sqlite --max-atc-level 3 --run-both-mp
-    python scripts/train/train.py --db data/intermediate/medication_kg.sqlite --max-atc-level 2 --split cold_start
+    python scripts/train/train.py --db data/intermediate/medication_kg.sqlite --run-both-mp
+    python scripts/train/train.py --db data/intermediate/medication_kg.sqlite --split cold_start
 
-What changed compared to the first version (see the review notes):
-  * One epoch is now several optimizer steps. The training pairs are cut into K folds
-    (K = 1 / supervision_ratio). For each fold, that fold is the supervision target and ALL
-    OTHER training pairs are the message-passing edges. Every training pair is a target
-    exactly once per epoch, and a target pair is never an edge in the same step (no leakage).
-  * Early stopping only starts after --min-epochs, so a flat start cannot stop the run.
-  * `vars(args)` is no longer modified in place (it turned output_dir into a str and
-    crashed later with `str / str`).
-  * Per-class F1 / confusion matrix always use labels [0, 1, 2].
-  * Each message-passing variant saves its own checkpoint.
-  * Training curves and confusion matrix are two separate images.
+    # hyper-parameter search with K-fold cross-validation
+    python scripts/train/train.py --db data/intermediate/medication_kg.sqlite --cv --epochs 100 --patience 15
+    python scripts/train/train.py --db ... --cv --grid lr=1e-3,5e-3 --grid hidden_dim=32,64 --max-trials 8
+    python scripts/train/train.py --db ... --cv --run-both-mp --cv-name my_search   # re-run with the same name = resume
+
+How the cross-validation works (see README.md for details):
+  * The 20% TEST set is never touched during the search.
+  * The remaining 80% (train + val) is the development set. It is cut into K folds
+    (stratified by severity for --split random; by held-out substances for --split cold_start).
+  * For every hyper-parameter configuration and every fold: the fold is the held-out score set,
+    the rest is split 90/10 into train and an inner validation set that is used ONLY for early stopping.
+  * The configuration with the best mean held-out macro-F1 is retrained once on the development set
+    and evaluated once on the test set (folder `final_best`).
+  * Every configuration gets its own folder and every fold its own sub-folder (metrics, curves,
+    confusion matrix, checkpoint).
 """
 
 import argparse
+import datetime
+import itertools
 import json
 import random
 from pathlib import Path
-from typing import Dict, Tuple
+from typing import Dict, List, Tuple
 
 import numpy as np
 import pandas as pd
 import torch
 import torch.nn.functional as F
 from sklearn.metrics import f1_score, accuracy_score, confusion_matrix
+from sklearn.model_selection import StratifiedKFold, train_test_split
 import matplotlib
 
 matplotlib.use("Agg")  # no display needed (works over SSH / in scripts)
@@ -45,6 +53,14 @@ from model import DDIGNN, DDIGraphData
 
 CLASS_NAMES = ["Major", "Moderate", "Minor"]
 CLASS_LABELS = [0, 1, 2]
+
+# Hyper-parameters that can appear in --grid, with their types and short folder-name tags.
+GRID_TYPES = {"lr": float, "weight_decay": float, "dropout": float, "supervision_ratio": float,
+              "hidden_dim": int, "n_layers": int}
+GRID_SHORT = {"lr": "lr", "weight_decay": "wd", "dropout": "do", "supervision_ratio": "sr",
+              "hidden_dim": "hd", "n_layers": "nl"}
+DEFAULT_GRID = {"lr": [1e-3, 5e-3], "hidden_dim": [32, 64],
+                "dropout": [0.3, 0.5], "weight_decay": [1e-4, 1e-3]}
 
 
 # --------------------------------------------------------------------------- utils
@@ -63,6 +79,12 @@ def args_to_dict(args) -> Dict:
     return {k: (str(v) if isinstance(v, Path) else v) for k, v in vars(args).items()}
 
 
+def write_json(path: Path, obj):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(obj, f, indent=2)
+
+
 def pairs_to_arrays(df: pd.DataFrame, graph_data: Dict):
     """DataFrame of pairs -> three numpy arrays (substance idx a, substance idx b, label)."""
     s2i = graph_data["substance_to_idx"]
@@ -70,6 +92,11 @@ def pairs_to_arrays(df: pd.DataFrame, graph_data: Dict):
     b = np.fromiter((s2i[x] for x in df["b"]), dtype=np.int64, count=len(df))
     y = df["severity_idx"].to_numpy(dtype=np.int64)
     return a, b, y
+
+
+def pair_keys(df: pd.DataFrame) -> set:
+    """Unordered pair keys, so (a, b) and (b, a) count as the same pair."""
+    return {tuple(sorted(p)) for p in zip(df["a"], df["b"])}
 
 
 def build_mp_graph(graph_builder, graph_data, a, b, y, device):
@@ -98,6 +125,18 @@ def forward_pairs(model, graph_data, edge_index, edge_type, a, b):
         graph_data["atc_to_idx"],
         graph_data["substance_to_idx"],
     )
+
+
+def build_model(args, graph_data, mp_edge_types, device):
+    return DDIGNN(
+        n_atc=graph_data["n_atc"],
+        n_substances=graph_data["n_substances"],
+        hidden_dim=args.hidden_dim,
+        n_layers=args.n_layers,
+        dropout=args.dropout,
+        n_relations=len(mp_edge_types),
+        use_substance_id_embedding=args.use_substance_id_embedding,
+    ).to(device)
 
 
 # --------------------------------------------------------------------------- data
@@ -230,10 +269,16 @@ def evaluate(model, graph_data, eval_df, edge_index, edge_type, device) -> Dict:
     }
 
 
-def train(model, graph_builder, graph_data, train_df, val_df, test_df, device, args, tag: str) -> Dict:
-    """Full training loop with early stopping."""
+def train(model, graph_builder, graph_data, train_df, val_df, test_df, device, args, tag: str,
+          verbose: bool = True) -> Dict:
+    """Full training loop with early stopping on `val_df`; final scores are on `test_df`.
+
+    (In cross-validation `test_df` is the held-out fold.)
+    """
+    log = print if verbose else (lambda *a, **k: None)
+
     class_weights = compute_class_weights(train_df["severity_idx"].tolist())
-    print(f"Class weights: {class_weights}")
+    log(f"Class weights: {class_weights}")
 
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
 
@@ -242,7 +287,7 @@ def train(model, graph_builder, graph_data, train_df, val_df, test_df, device, a
     full_edge_index, full_edge_type = build_mp_graph(graph_builder, graph_data, *train_arr, device)
 
     n_folds = max(2, int(round(1.0 / args.supervision_ratio)))
-    print(f"Optimizer steps per epoch: {n_folds}")
+    log(f"Optimizer steps per epoch: {n_folds}")
     rng = np.random.default_rng(args.seed)
 
     output_dir = Path(args.output_dir)
@@ -262,8 +307,8 @@ def train(model, graph_builder, graph_data, train_df, val_df, test_df, device, a
         history["val_f1"].append(val["macro_f1"])
         history["val_acc"].append(val["accuracy"])
 
-        print(f"Epoch {epoch:3d} | Loss: {loss:.4f} | Train F1: {tm['train_macro_f1']:.4f} | "
-              f"Val F1: {val['macro_f1']:.4f} | Val Acc: {val['accuracy']:.4f}")
+        log(f"Epoch {epoch:3d} | Loss: {loss:.4f} | Train F1: {tm['train_macro_f1']:.4f} | "
+            f"Val F1: {val['macro_f1']:.4f} | Val Acc: {val['accuracy']:.4f}")
 
         if val["macro_f1"] > best_val_f1 + 1e-6:
             best_val_f1, best_epoch, patience_counter = val["macro_f1"], epoch, 0
@@ -274,12 +319,12 @@ def train(model, graph_builder, graph_data, train_df, val_df, test_df, device, a
                 "best_val_f1": best_val_f1,
                 "args": args_to_dict(args),
             }, ckpt_path)
-            print(f"  -> New best model saved (Val F1: {best_val_f1:.4f})")
+            log(f"  -> New best model saved (Val F1: {best_val_f1:.4f})")
         else:
             patience_counter += 1
             # early stopping is only allowed after the warm-up period
             if epoch >= args.min_epochs and patience_counter >= args.patience:
-                print(f"Early stopping at epoch {epoch} (best epoch {best_epoch})")
+                log(f"Early stopping at epoch {epoch} (best epoch {best_epoch})")
                 break
 
     checkpoint = torch.load(ckpt_path, map_location=device, weights_only=False)
@@ -346,6 +391,210 @@ def run_baselines(train_df, test_df, substance_atc, max_atc_level) -> Dict:
     return out
 
 
+# --------------------------------------------------------------------------- cross-validation
+def parse_grid(entries: List[str]) -> Dict[str, list]:
+    """['lr=1e-3,5e-3', 'hidden_dim=32,64'] -> {'lr': [0.001, 0.005], 'hidden_dim': [32, 64]}"""
+    if not entries:
+        return {k: list(v) for k, v in DEFAULT_GRID.items()}
+    grid = {}
+    for entry in entries:
+        key, sep, values = entry.partition("=")
+        key = key.strip().replace("-", "_")
+        if not sep or key not in GRID_TYPES:
+            raise SystemExit(f"Bad --grid entry '{entry}'. Use name=v1,v2 with name in {sorted(GRID_TYPES)}")
+        parsed = [GRID_TYPES[key](v) for v in values.split(",") if v.strip()]
+        if not parsed:
+            raise SystemExit(f"--grid {key} has no values")
+        grid[key] = parsed
+    return grid
+
+
+def expand_grid(grid: Dict[str, list], max_trials, seed: int) -> List[Dict]:
+    """All combinations; with --max-trials a reproducible random subset of them."""
+    keys = sorted(grid)
+    combos = [dict(zip(keys, vals)) for vals in itertools.product(*(grid[k] for k in keys))]
+    if max_trials and max_trials < len(combos):
+        picked = sorted(random.Random(seed).sample(range(len(combos)), max_trials))
+        combos = [combos[i] for i in picked]
+    return combos
+
+
+def trial_name(index: int, params: Dict) -> str:
+    return f"trial_{index:03d}_" + "_".join(f"{GRID_SHORT[k]}{params[k]:g}" for k in sorted(params))
+
+
+def make_cv_folds(dev_df: pd.DataFrame, n_folds: int, seed: int, cold_start: bool):
+    """Return a list of (train_part, heldout_part) DataFrames.
+
+    random:      stratified K-fold over pairs.
+    cold_start:  substances are split into K groups; the held-out part of a fold is every pair
+                 that touches a held-out substance, the train part contains none of them.
+    """
+    dev_df = dev_df.reset_index(drop=True)
+    folds = []
+    if cold_start:
+        subs = np.array(sorted(set(dev_df["a"]) | set(dev_df["b"])))
+        np.random.default_rng(seed).shuffle(subs)
+        for group in np.array_split(subs, n_folds):
+            g = set(group.tolist())
+            touches = dev_df["a"].isin(g) | dev_df["b"].isin(g)
+            folds.append((dev_df[~touches].reset_index(drop=True), dev_df[touches].reset_index(drop=True)))
+    else:
+        skf = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=seed)
+        for tr_idx, te_idx in skf.split(dev_df, dev_df["severity_idx"]):
+            folds.append((dev_df.iloc[tr_idx].reset_index(drop=True),
+                          dev_df.iloc[te_idx].reset_index(drop=True)))
+    return folds
+
+
+def inner_split(train_part: pd.DataFrame, seed: int, val_frac: float = 0.1):
+    """Carve an inner validation set (used only for early stopping) out of the training part."""
+    tr, va = train_test_split(train_part, test_size=val_frac,
+                              stratify=train_part["severity_idx"], random_state=seed)
+    return tr.reset_index(drop=True), va.reset_index(drop=True)
+
+
+def summarize_folds(records: List[Dict]) -> Dict:
+    f1 = np.array([r["heldout_macro_f1"] for r in records])
+    acc = np.array([r["heldout_accuracy"] for r in records])
+    per = np.array([r["heldout_per_class_f1"] for r in records])
+    ddof = 1 if len(records) > 1 else 0
+    return {
+        "n_folds_done": len(records),
+        "mean_macro_f1": float(f1.mean()), "std_macro_f1": float(f1.std(ddof=ddof)),
+        "mean_accuracy": float(acc.mean()),
+        "mean_f1_major": float(per[:, 0].mean()),
+        "mean_f1_moderate": float(per[:, 1].mean()),
+        "mean_f1_minor": float(per[:, 2].mean()),
+        "mean_best_epoch": float(np.mean([r["best_epoch"] for r in records])),
+        "fold_macro_f1": [float(x) for x in f1],
+    }
+
+
+def run_cv_for_variant(args, graph_data, train_df, val_df, test_df, substance_atc, device, mp_variant):
+    """Grid/random search with K-fold CV for one message-passing variant."""
+    tag = mp_variant.replace("+", "_")
+    cold = args.split == "cold_start"
+    cv_root = Path(args.output_dir) / "cv" / args.cv_name / tag
+    cv_root.mkdir(parents=True, exist_ok=True)
+
+    dev_df = pd.concat([train_df, val_df], ignore_index=True)   # test_df stays untouched
+    folds = make_cv_folds(dev_df, args.cv_folds, args.seed, cold)
+    grid = parse_grid(args.grid)
+    combos = expand_grid(grid, args.max_trials, args.seed)
+
+    print(f"\n{'=' * 70}\nCross-validation | mp-edges={mp_variant} | split={args.split}\n{'=' * 70}")
+    print(f"Dev set: {len(dev_df)} pairs, {args.cv_folds} folds, {len(combos)} configurations, "
+          f"{len(combos) * args.cv_folds} training runs")
+    print(f"Output folder: {cv_root}")
+
+    write_json(cv_root / "cv_config.json", {
+        "grid": grid, "n_configs": len(combos), "cv_folds": args.cv_folds, "split": args.split,
+        "mp_variant": mp_variant, "dev_pairs": len(dev_df), "test_pairs_untouched": len(test_df),
+        "args": args_to_dict(args),
+    })
+    pd.concat([held.assign(fold=i) for i, (_, held) in enumerate(folds, 1)]) \
+        .to_csv(cv_root / "fold_assignments.csv", index=False)
+
+    mp_edge_types = build_mp_edge_types(args.max_atc_level, mp_variant == "hierarchy+interaction")
+    graph_builder = DDIGraphData(mp_edge_types)
+
+    rows = []
+    for ti, params in enumerate(combos, 1):
+        trial_dir = cv_root / trial_name(ti, params)
+        write_json(trial_dir / "config.json", params)
+        records = []
+        for fi, (train_part, heldout) in enumerate(folds, 1):
+            fold_dir = trial_dir / f"fold_{fi}"
+            metrics_path = fold_dir / "metrics.json"
+            if metrics_path.exists():                       # resume support
+                record = json.loads(metrics_path.read_text(encoding="utf-8"))
+                records.append(record)
+                print(f"[trial {ti}/{len(combos)} | fold {fi}/{args.cv_folds}] "
+                      f"already done: macro-F1={record['heldout_macro_f1']:.4f}")
+                continue
+
+            run_args = argparse.Namespace(**vars(args))
+            for k, v in params.items():
+                setattr(run_args, k, v)
+            run_args.output_dir = fold_dir
+
+            tr, va = inner_split(train_part, args.seed + fi)
+            held_keys = pair_keys(heldout)
+            assert not (pair_keys(tr) & held_keys) and not (pair_keys(va) & held_keys), \
+                "Leakage: a held-out pair is also in train/val"
+
+            set_seed(args.seed + fi)   # same init for every configuration of this fold
+            model = build_model(run_args, graph_data, mp_edge_types, device)
+            res = train(model, graph_builder, graph_data, tr, va, heldout, device, run_args, tag,
+                        verbose=args.cv_verbose)
+            tm = res["test_metrics"]
+            record = {
+                "trial": ti, "fold": fi, "params": params,
+                "n_train": len(tr), "n_inner_val": len(va), "n_heldout": len(heldout),
+                "best_epoch": res["best_epoch"], "best_inner_val_f1": float(res["best_val_f1"]),
+                "heldout_macro_f1": float(tm["macro_f1"]),
+                "heldout_accuracy": float(tm["accuracy"]),
+                "heldout_per_class_f1": [float(x) for x in tm["per_class_f1"]],
+                "history": {k: [float(x) for x in v] for k, v in res["history"].items()},
+            }
+            write_json(metrics_path, record)
+            if not args.cv_no_plots:
+                plot_results(res["history"], tm, fold_dir, tag)
+            records.append(record)
+            print(f"[trial {ti}/{len(combos)} | fold {fi}/{args.cv_folds}] {params} -> "
+                  f"held-out macro-F1={record['heldout_macro_f1']:.4f} (best epoch {res['best_epoch']})")
+
+        summary = summarize_folds(records)
+        write_json(trial_dir / "summary.json", {"params": params, **summary})
+        print(f"  trial {ti} mean macro-F1 = {summary['mean_macro_f1']:.4f} "
+              f"± {summary['std_macro_f1']:.4f}   {params}")
+        rows.append({"trial": ti, "folder": trial_dir.name, **params, **summary})
+
+    results = pd.DataFrame(rows).drop(columns=["fold_macro_f1"])
+    results = results.sort_values(["mean_macro_f1", "std_macro_f1"], ascending=[False, True]).reset_index(drop=True)
+    results.to_csv(cv_root / "cv_results.csv", index=False)
+    print(f"\nTop configurations ({mp_variant}):")
+    show = [k for k in ["trial", *sorted(grid), "mean_macro_f1", "std_macro_f1", "mean_best_epoch"]]
+    print(results[show].head(5).to_string(index=False))
+
+    best = results.iloc[0]
+    best_params = {k: GRID_TYPES[k](best[k]) for k in grid}
+    write_json(cv_root / "best_config.json", {
+        "params": best_params, "mean_macro_f1": float(best["mean_macro_f1"]),
+        "std_macro_f1": float(best["std_macro_f1"]), "folder": str(best["folder"]),
+    })
+
+    # ---- retrain the best configuration once on the whole development set, test ONCE
+    print(f"\nRetraining best configuration {best_params} on the development set; evaluating on the test set once...")
+    final_dir = cv_root / "final_best"
+    final_args = argparse.Namespace(**vars(args))
+    for k, v in best_params.items():
+        setattr(final_args, k, v)
+    final_args.output_dir = final_dir
+    tr, va = inner_split(dev_df, args.seed)
+    set_seed(args.seed)
+    model = build_model(final_args, graph_data, mp_edge_types, device)
+    res = train(model, graph_builder, graph_data, tr, va, test_df, device, final_args, tag, verbose=args.cv_verbose)
+    tm = res["test_metrics"]
+    plot_results(res["history"], tm, final_dir, tag)
+    baselines = run_baselines(dev_df, test_df, substance_atc, args.max_atc_level)
+    final = {
+        "params": best_params, "cv_mean_macro_f1": float(best["mean_macro_f1"]),
+        "cv_std_macro_f1": float(best["std_macro_f1"]), "best_epoch": res["best_epoch"],
+        "test_macro_f1": float(tm["macro_f1"]), "test_accuracy": float(tm["accuracy"]),
+        "test_per_class_f1": [float(x) for x in tm["per_class_f1"]],
+        "baselines": baselines,
+        "history": {k: [float(x) for x in v] for k, v in res["history"].items()},
+    }
+    write_json(final_dir / "metrics.json", final)
+    print(f"FINAL ({mp_variant}) test macro-F1 = {final['test_macro_f1']:.4f} "
+          f"(CV estimate {final['cv_mean_macro_f1']:.4f} ± {final['cv_std_macro_f1']:.4f}); "
+          f"ATC backoff = {baselines['atc_backoff']['macro_f1']:.4f}")
+    return {"best_params": best_params, **{k: final[k] for k in
+            ("cv_mean_macro_f1", "cv_std_macro_f1", "test_macro_f1", "test_accuracy", "test_per_class_f1")}}
+
+
 # --------------------------------------------------------------------------- main
 def main():
     parser = argparse.ArgumentParser(description="Train GNN for DDI severity prediction")
@@ -373,10 +622,26 @@ def main():
                         choices=["hierarchy", "hierarchy+interaction"])
     parser.add_argument("--run-both-mp", action="store_true",
                         help="run both mp-edges variants and compare")
+
+    cv = parser.add_argument_group("cross-validation (hyper-parameter search)")
+    cv.add_argument("--cv", action="store_true", help="run K-fold CV hyper-parameter search instead of a single run")
+    cv.add_argument("--cv-folds", type=int, default=5)
+    cv.add_argument("--grid", action="append", default=None, metavar="NAME=V1,V2",
+                    help=f"search space, repeat per hyper-parameter. Names: {sorted(GRID_TYPES)}. "
+                         f"Default: {DEFAULT_GRID}")
+    cv.add_argument("--max-trials", type=int, default=None,
+                    help="evaluate only a random subset of N configurations from the grid")
+    cv.add_argument("--cv-name", type=str, default=None,
+                    help="name of the run folder under outputs/cv/. Re-use a name to RESUME an interrupted search "
+                         "(finished folds are skipped). Default: timestamp")
+    cv.add_argument("--cv-no-plots", action="store_true", help="do not save per-fold images")
+    cv.add_argument("--cv-verbose", action="store_true", help="print every epoch of every CV run")
     args = parser.parse_args()
 
     args.output_dir = Path(args.output_dir)
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    if args.cv_name is None:
+        args.cv_name = "cv_" + datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
 
     set_seed(args.seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -390,9 +655,21 @@ def main():
     save_split(train_df, val_df, test_df, args.output_dir)
     print(f"Split saved to {args.output_dir / 'split.csv'}")
 
-    baseline_results = run_baselines(train_df, test_df, substance_atc, args.max_atc_level)
-
     mp_variants = ["hierarchy+interaction", "hierarchy"] if args.run_both_mp else [args.mp_edges]
+
+    # ------------------------------------------------------------------ cross-validation mode
+    if args.cv:
+        overall = {}
+        for mp_variant in mp_variants:
+            overall[mp_variant] = run_cv_for_variant(
+                args, graph_data, train_df, val_df, test_df, substance_atc, device, mp_variant)
+        write_json(args.output_dir / "cv" / args.cv_name / "cv_overall.json",
+                   {"args": args_to_dict(args), "results": overall})
+        print(f"\nAll CV results are in {args.output_dir / 'cv' / args.cv_name}")
+        return
+
+    # ------------------------------------------------------------------ single-run mode
+    baseline_results = run_baselines(train_df, test_df, substance_atc, args.max_atc_level)
     all_results = {"baselines": baseline_results}
 
     for mp_variant in mp_variants:
@@ -402,15 +679,7 @@ def main():
 
         mp_edge_types = build_mp_edge_types(args.max_atc_level, mp_variant == "hierarchy+interaction")
         graph_builder = DDIGraphData(mp_edge_types)
-        model = DDIGNN(
-            n_atc=graph_data["n_atc"],
-            n_substances=graph_data["n_substances"],
-            hidden_dim=args.hidden_dim,
-            n_layers=args.n_layers,
-            dropout=args.dropout,
-            n_relations=len(mp_edge_types),
-            use_substance_id_embedding=args.use_substance_id_embedding,
-        ).to(device)
+        model = build_model(args, graph_data, mp_edge_types, device)
         print(f"Model parameters: {sum(p.numel() for p in model.parameters()):,}")
 
         results = train(model, graph_builder, graph_data, train_df, val_df, test_df,
