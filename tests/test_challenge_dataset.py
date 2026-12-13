@@ -75,5 +75,19 @@ class MetricAndAuditTests(unittest.TestCase):
         self.assertFalse(checks['all_classes_in_test'])
 
 
+class CoverageShortcutCheckTests(unittest.TestCase):
+    def test_flags_split_where_completeness_predicts_class(self):
+        from scripts.check_coverage_shortcut import check
+        leaky = pd.DataFrame({'drug_a_id': ['A', 'A', 'X', 'Y'], 'drug_b_id': ['B', 'C', 'B', 'C'],
+                              'severity': ['none_documented', 'none_documented', 'moderate', 'major']})
+        report = check(leaky, complete={'A', 'B', 'C'})
+        self.assertTrue(report['shortcut_informative'])
+        clean = pd.DataFrame({'drug_a_id': ['A', 'A', 'B', 'B'], 'drug_b_id': ['B', 'C', 'C', 'D'],
+                              'severity': ['none_documented', 'moderate', 'major', 'minor']})
+        report = check(clean, complete={'A', 'B', 'C', 'D'})
+        self.assertFalse(report['shortcut_informative'])
+        self.assertEqual(report['graded_pairs_with_both_drugs_complete'], 1.0)
+
+
 if __name__ == '__main__':
     unittest.main()
