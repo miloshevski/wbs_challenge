@@ -1,4 +1,5 @@
-# Reference solution container for the interaction-severity challenge (docs/challenge_spec.md §7–8).
+# Reference solution container for the interaction-severity challenge (docs/challenge_spec.md §7–8):
+# GraphSAGE + R-GCN probability ensemble (scripts/ensemble_solution.py).
 #
 # Build (needs network for packages):
 #   docker build -f Dockerfile.reference -t wbs-severity-reference .
@@ -12,11 +13,11 @@ RUN pip install --no-cache-dir numpy==2.5.5 pandas==3.1.2 \
  && pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu torch==2.15.0+cpu
 
 WORKDIR /app
-COPY scripts/gnn_container.py scripts/gnn_reference.py scripts/challenge_baselines.py \
+COPY scripts/ensemble_solution.py scripts/rgcn_solution.py scripts/gnn_container.py scripts/gnn_reference.py scripts/challenge_baselines.py \
      scripts/evaluate_submission.py scripts/risk_model.py scripts/
 
 RUN useradd --create-home --uid 10001 solver && mkdir -p /output && chown solver /output
 USER solver
 
-ENTRYPOINT ["python", "-m", "scripts.gnn_container"]
+ENTRYPOINT ["python", "-m", "scripts.ensemble_solution"]
 CMD ["--data", "/data", "--output", "/output/predictions.jsonl"]

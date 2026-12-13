@@ -1,18 +1,20 @@
-# Team solution: relational GNN (R-GCN)
+# Relational GNN (R-GCN), member of the challenge reference
 
 **Model by Stefan Velkov** (branch `stefan`, `scripts/train/`). Packaged for challenge release v1
 as `scripts/rgcn_solution.py` with a Docker image, `Dockerfile.rgcn`.
 
-This is a **team solution**, not the challenge reference. The reference stays the simpler GraphSAGE
-(`b` = 0.7606), because under the course scoring formula a stronger reference makes the challenge
-harder for every other team.
+Since 2026-12-13 the challenge reference is the **ensemble of this R-GCN and the GraphSAGE**
+(`scripts/ensemble_solution.py`, `b` = 0.7979; spec §8). The ensemble was chosen because it had
+the best train-only validation score: ensemble 0.7645, R-GCN 0.7494, GraphSAGE 0.7233. This
+document describes the R-GCN member.
 
 ## Result on release v1
 
 | Model | Private macro-F1 (95% CI) | Public | none / minor / moderate / major |
 | --- | --- | --- | --- |
-| **R-GCN team solution** | **0.7771** (0.741–0.818) | 0.8257 | 0.867 / 0.571 / 0.824 / 0.846 |
-| GraphSAGE reference | 0.7606 (0.727–0.801) | 0.7667 | 0.889 / 0.540 / 0.783 / 0.829 |
+| **Reference: ensemble of both** | **0.7979** (0.759–0.839) | 0.7968 | 0.886 / 0.623 / 0.827 / 0.856 |
+| R-GCN alone | 0.7771 (0.741–0.818) | 0.8257 | 0.867 / 0.571 / 0.824 / 0.846 |
+| GraphSAGE alone | 0.7606 (0.727–0.801) | 0.7667 | 0.889 / 0.540 / 0.783 / 0.829 |
 
 - **Setup:** 3 seeds (11, 22, 33), probabilities averaged.
 - **Run:** about 25 s on one CPU core, deterministic. The Docker run with `--network none` gives
@@ -21,14 +23,14 @@ harder for every other team.
   runs scored 0.746–0.808, with a mean of 0.780 for this configuration with the bug fix. Seed
   averaging is what makes it stable.
 
-## Why it beats the reference
+## Why it beats the GraphSAGE alone
 
 1. **Severity-typed edges.** Major, moderate and minor interactions are separate relations with their
    own weights. A drug's embedding encodes *how* it interacts with its neighbours, not only *that* it
-   does. The reference uses one untyped edge kind.
+   does. The GraphSAGE uses one untyped edge kind.
 2. **ATC codes as graph nodes.** ATC levels 1–3 are nodes with learned embeddings. A drug starts as
    the mean of its ATC ancestors, and drugs in the same class exchange messages even without a
-   recorded interaction. The reference uses fixed multi-hot ATC features instead.
+   recorded interaction. The GraphSAGE uses fixed multi-hot ATC features instead.
 3. **A richer symmetric decoder,** `[h_a + h_b, h_a·h_b, |h_a − h_b|]` → 64 → 32 → 4, and 5 optimiser
    steps per epoch.
 
@@ -59,6 +61,5 @@ predictions are written. Nothing in the model uses it.
 ## Next ideas
 
 - **Improve `minor` (0.57).** Tune class weights or a decision threshold with CV on `train.csv`.
-- **Ensemble with the GraphSAGE reference.** Average the two models' probabilities.
 - **Add the allowed features.** OnSIDES side-effect overlap and FDA CYP roles, as extra node
   features. This counts as Hybrid AI.

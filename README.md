@@ -4,7 +4,7 @@ A local Python pipeline mapping medicines from the North Macedonian registry to 
 
 > **Team members: start with [docs/TEAM_GUIDE.md](docs/TEAM_GUIDE.md).** It
 > covers setup, the apps, our severity challenge, the data split, the benchmark
-> (private macro-F1 0.7606) and the leakage rules.
+> (private macro-F1 0.7979) and the leakage rules.
 
 ## Project layout
 
@@ -187,11 +187,13 @@ The challenge submitted under the course rules is specified in
   and a [public Drive folder](https://drive.google.com/drive/folders/1aWvtJsA3sMWnKuA-2YJvU_hDzWQyJgtV),
   with DCAT-AP metadata (`scripts/build_dcat_catalog.py`).
 - **Scoring:** `scripts/evaluate_submission.py`.
-- **Reference solution:** the GraphSAGE in `scripts/gnn_reference.py`, packaged as
-  `Dockerfile.reference`. Its private macro-F1 is 0.761.
+- **Reference solution:** an ensemble of the GraphSAGE (`scripts/gnn_reference.py`) and
+  Stefan's R-GCN (`scripts/rgcn_solution.py`). It is run by `scripts/ensemble_solution.py`
+  (`make challenge-reference`) and packaged as `Dockerfile.reference`. Its private macro-F1 is
+  0.798.
 - **Severity page:** `/gnn.html` in `make serve`.
-- **Team solution:** Stefan's R-GCN in `scripts/rgcn_solution.py`, with `Dockerfile.rgcn` and
-  `make challenge-rgcn`. Its private macro-F1 is 0.777; see [docs/rgcn_solution.md](docs/rgcn_solution.md).
+- **Members alone:** GraphSAGE 0.761 (`make challenge-gnn`) and R-GCN 0.777
+  (`make challenge-rgcn`, `Dockerfile.rgcn`); see [docs/rgcn_solution.md](docs/rgcn_solution.md).
 
 ## Alternative GNN pipeline (not the challenge reference)
 
